@@ -295,17 +295,17 @@ async function run() {
             testApi.jnHandleExam();`);
         assert.equal(await evaluate('testApi.state.enabled'), false);
         assert.equal(await evaluate('examSubmissions'), 1);
-        await evaluate(`
+        const visibleStars = await evaluate(`(() => {
             history.pushState({},'', '/WebTraining14/Web/MyClass/Layer_CourseInfo.aspx?CourseId=fixture#none');
             document.getElementById('fixture').innerHTML='<form method="post"><input type="hidden" name="__VIEWSTATE" value="fixture"><input type="hidden" id="HidSpell" name="HidSpell" value="0"><i id="star_submit"><input type="hidden" name="score"></i><textarea id="txtArea" name="txtArea"></textarea><input type="submit" id="SubComment" name="SubComment" value="发表"></form>';
             const average=document.createElement('input');average.type='hidden';average.name='score';average.value='4.732';document.querySelector('form').prepend(average);
             for(let i=1;i<=5;i++){const img=document.createElement('img');img.src='/star-off.png';img.alt=String(i);document.getElementById('star_submit').appendChild(img);}
             window.jQuery=function(){return {raty:function(method,value){if(method==='score'&&value===5)document.querySelectorAll('#star_submit img').forEach(img=>{img.src='/star-on.png';});}};};
             testApi.setJnContext({courseId:'fixture',courseUrl:location.href,dutyUrl:location.origin+'/WebTraining14/Web/MyDuty/DutyShow.aspx?DutyId=fixture'});
-            testApi.state.enabled=true;testApi.jnSubmitRating();window.starsBeforeSend=Array.from(document.querySelectorAll('#star_submit img')).filter(img=>img.src.endsWith('/star-on.png')).length;
-        `);
+            testApi.state.enabled=true;testApi.jnSubmitRating();
+            return Array.from(document.querySelectorAll('#star_submit img')).filter(img=>img.src.endsWith('/star-on.png')).length;
+        })()`);
         // 实际 HTTP 请求及界面状态都要满足五星，不能只检查赋值代码。
-        const visibleStars = await evaluate('starsBeforeSend');
         assert.equal(visibleStars, 5);
         for (let tries = 0; tries < 50 && !await evaluate("!!document.querySelector('.a-4[style*=\"CourseOver\"]')"); tries++) await delay(100);
         assert.equal(submittedRatings.length, 1);
