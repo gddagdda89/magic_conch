@@ -70,6 +70,7 @@
     }
 
     async function loadJnTaskCatalog(force = false) {
+        if (accountStale) return [];
         if (taskCatalogLoading) return taskCatalogLoading;
         if (!force && Date.now() - taskCatalogAttemptAt < 60000) return getTaskCatalog();
         taskCatalogAttemptAt = Date.now();
@@ -82,9 +83,10 @@
                 const tasks = await jnFetchTaskPages(url, controller.signal);
                 if (accountEpoch !== getLocalItem(ACCOUNT_EPOCH_KEY) || accountStale) return getTaskCatalog();
                 jnLoginWaiting = false;
-                saveTaskCatalog(tasks, Date.now());
+                jnFullTaskCatalog = [...new Map(tasks.map(task => [task.key, task])).values()];
                 taskCatalogMessage = getTaskCatalog().length ? '' : '暂无学习任务。';
             } catch (error) {
+                if (accountEpoch !== getLocalItem(ACCOUNT_EPOCH_KEY) || accountStale) return [];
                 if (error.message.includes('登录')) jnLoginWaiting = true;
                 taskCatalogMessage = error.name === 'AbortError' ? '任务读取超时，可点击刷新。' : error.message;
             } finally { clearTimeout(timeout); }
@@ -396,7 +398,7 @@
             if (!path.endsWith('/mydutylist.aspx')) { jnGo(jnTaskUrl()); return; }
             const tasks = jnReadTasks(document, location.href);
             if (!document.querySelector('#lblCurrDuty')) { updateHUD('等待金培学习任务加载...'); return; }
-            saveTaskCatalog(tasks, Date.now()); renderTaskSelection(true);
+            jnPageTaskSnapshot = tasks; renderTaskSelection(true);
             const selectedTasks = tasks.filter(task => isTaskKeySelected(task.key));
             const next = selectedTasks.find(task => !getHandledMaps().includes(task.key));
             if (!next) {

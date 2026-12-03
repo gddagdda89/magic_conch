@@ -4,11 +4,12 @@
     const ACCOUNT_EPOCH_KEY = '_kme_account_epoch';
     const ACCOUNT_LEARNING_KEYS = [STORAGE_KEYS.running, STORAGE_KEYS.handledCourses, STORAGE_KEYS.handledMaps,
         STORAGE_KEYS.mapProgress, STORAGE_KEYS.watchdog, STORAGE_KEYS.completionReplay, STORAGE_KEYS.failedVideos,
-        STORAGE_KEYS.diagnostics, STORAGE_KEYS.retryEpoch, STORAGE_KEYS.selectedTasks, STORAGE_KEYS.taskCatalog,
+        STORAGE_KEYS.diagnostics, STORAGE_KEYS.hudCache, STORAGE_KEYS.retryEpoch, STORAGE_KEYS.selectedTasks, STORAGE_KEYS.taskCatalog,
         STORAGE_KEYS.activeTabs, '_kme_worker_pending', '_jnftc_context',
         'jinpei_auto_running', 'jinpei_handled_courses', 'jinpei_handled_maps', 'jinpei_map_progress'];
     let accountStale = false;
     let accountStaleNotified = false;
+    let jnObservedEpoch;
 
     function accountFingerprint(value) {
         let hash = 2166136261;
@@ -52,11 +53,25 @@
         if (accountStale) return true;
         try {
             const identity = readAccountIdentity();
-            if (!identity) return false;
+            if (!identity && !IS_JNFTC) return false;
             const shared = localStorage.getItem(ACCOUNT_ID_KEY);
             const previous = sessionStorage.getItem(ACCOUNT_SESSION_KEY);
             const sharedEpoch = localStorage.getItem(ACCOUNT_EPOCH_KEY);
             const ownEpoch = sessionStorage.getItem(ACCOUNT_EPOCH_KEY);
+            if (!identity) {
+                // 金培登录页未提供可验证的账号 ID。仅用已观察到的登出代次隔离旧页面。
+                if (jnObservedEpoch !== undefined && jnObservedEpoch !== sharedEpoch) {
+                    clearAccountLearningStorage(false);
+                    accountStale = true;
+                    return true;
+                }
+                const changedEpoch = ownEpoch !== sharedEpoch;
+                if (changedEpoch) clearAccountLearningStorage(false);
+                jnObservedEpoch = sharedEpoch;
+                if (sharedEpoch === null) sessionStorage.removeItem(ACCOUNT_EPOCH_KEY);
+                else sessionStorage.setItem(ACCOUNT_EPOCH_KEY, sharedEpoch);
+                return changedEpoch;
+            }
             if (identity === 'logged-out' && previous === 'logged-out' && shared && shared !== 'logged-out') {
                 clearAccountLearningStorage(false); accountStale = true; return true;
             }
@@ -73,7 +88,9 @@
                 clearAccountLearningStorage(false);
             }
             sessionStorage.setItem(ACCOUNT_SESSION_KEY, identity);
-            sessionStorage.setItem(ACCOUNT_EPOCH_KEY, localStorage.getItem(ACCOUNT_EPOCH_KEY) || '');
+            const currentEpoch = localStorage.getItem(ACCOUNT_EPOCH_KEY);
+            sessionStorage.setItem(ACCOUNT_EPOCH_KEY, currentEpoch || '');
+            if (IS_JNFTC) jnObservedEpoch = currentEpoch;
             return changed || sharedEpoch !== ownEpoch || !!previous && previous !== identity;
         } catch (_) { return false; }
     }
@@ -89,10 +106,12 @@
         if (accountStale) accountStaleNotified = true;
         courseOutcomeMemory.clear();
         taskCatalogMemory = []; taskCatalogAttemptAt = -Infinity; taskSelectionRenderKey = '';
+        jnFullTaskCatalog = null; jnPageTaskSnapshot = [];
+        taskCatalogMessage = '';
         completionReplayMemory = null; jnContext = {}; jnMedia = null; jnProgress = null;
         lastRetryEpoch = ''; diagnosticLogs = [];
         for (const key of ['currentTask', 'currentCourse', 'currentSubVideo', 'videoProgress', 'allCoursesProgress', 'courseTotalProgress']) state[key] = '';
         state.courseTotalPercent = 0;
-        renderTaskSelection(true); updateHUD(state.statusText);
+        renderTaskSelection(true); renderDiagnosticLogs(); updateHUD(state.statusText);
         return false;
     }

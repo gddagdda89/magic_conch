@@ -29,6 +29,21 @@
         }
     }
 
+    function clearUpdateNotice() {
+        state.remoteVersion = '';
+        const badge = getHUDElement('jinpei-hud-update-badge');
+        if (badge) {
+            badge.innerText = '更新';
+            badge.title = '更新';
+            badge.style.display = 'none';
+        }
+        const header = getHUDElement('jinpei-hud-header');
+        if (header && header.classList?.contains('jinpei-collapsed')) {
+            const status = state.enabled ? (state.videoProgress || state.statusText || '运行中') : '已暂停';
+            header.title = `🐚 神奇海螺 · ${status} (点击展开)`;
+        }
+    }
+
     async function checkScriptUpdate(force = false) {
         if (typeof fetch !== 'function') return;
 
@@ -57,6 +72,7 @@
                     diagnosticConsole.log(`【神奇海螺】检测到新版本: v${remoteVersion} (当前: v${SCRIPT_VERSION})，可点击 HUD 上的更新按钮前往安装。`);
                 } else {
                     setLocalItem(STORAGE_KEYS.latestVersion, '');
+                    clearUpdateNotice();
                 }
             }
         } catch (_) {

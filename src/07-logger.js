@@ -15,7 +15,7 @@
     const DIAGNOSTIC_LIMIT = 200;
     let diagnosticLogs = [];
     try {
-        const saved = JSON.parse(getStorageItem(STORAGE_KEYS.diagnostics) || '[]');
+        const saved = IS_JNFTC ? [] : JSON.parse(getStorageItem(STORAGE_KEYS.diagnostics) || '[]');
         if (Array.isArray(saved)) diagnosticLogs = saved.filter(entry => entry && Number.isFinite(entry.time) && typeof entry.message === 'string').slice(-DIAGNOSTIC_LIMIT);
     } catch (_) {}
 
@@ -30,7 +30,7 @@
             task: state.currentTask, course: state.currentCourse, sub: state.currentSubVideo,
             syncRetry: state.syncRetryCount, route: location.href.split(/[?#]/)[0].replace(/^https?:\/\/[^/]+/, '') });
         diagnosticLogs = diagnosticLogs.slice(-DIAGNOSTIC_LIMIT);
-        setStorageItem(STORAGE_KEYS.diagnostics, JSON.stringify(diagnosticLogs));
+        if (!IS_JNFTC) setStorageItem(STORAGE_KEYS.diagnostics, JSON.stringify(diagnosticLogs));
         renderDiagnosticLogs();
     }
 

@@ -24,6 +24,9 @@
     }
 
     let taskCatalogMemory = [];
+    // 金培列表涉及账号数据：仅保留本页观察到的快照，不读取跨页/跨账号的持久缓存。
+    let jnFullTaskCatalog = null;
+    let jnPageTaskSnapshot = [];
     let taskCatalogLoading = null;
     let taskCatalogAttemptAt = -Infinity;
     let taskCatalogMessage = '';
@@ -33,6 +36,7 @@
     }
 
     function getTaskCatalog() {
+        if (IS_JNFTC) return accountStale ? [] : (jnFullTaskCatalog ?? jnPageTaskSnapshot);
         try {
             const cache = JSON.parse(getLocalItem(STORAGE_KEYS.taskCatalog, 'null'));
             if (cache?.day === taskCatalogDay() && Array.isArray(cache.entries)) return cache.entries;
@@ -174,9 +178,11 @@
         if (!force && renderKey === taskSelectionRenderKey) return;
         taskSelectionRenderKey = renderKey;
         list.textContent = '';
-        if (!tasks.length || taskCatalogMessage) {
+        if (!tasks.length || taskCatalogMessage || (IS_JNFTC && jnFullTaskCatalog === null)) {
             const hint = document.createElement('div');
-            hint.textContent = taskCatalogMessage || '默认全选，展开或点击刷新即可读取任务列表。';
+            hint.textContent = taskCatalogMessage || (IS_JNFTC && jnFullTaskCatalog === null && tasks.length
+                ? '当前仅显示本页任务，刷新后可查看完整列表。'
+                : '默认全选，展开或点击刷新即可读取任务列表。');
             list.appendChild(hint);
         }
         for (const task of tasks) {

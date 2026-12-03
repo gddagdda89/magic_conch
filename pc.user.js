@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         神奇海螺
 // @namespace    https://github.com/gddagdda89/magic_conch
-// @version      1.8.8
+// @version      1.8.9
 // @description  易知与江南金培课程学习助手，自动识别平台，支持课程连播与学习状态检查
 // @author       gddagdda89
 // @license      MIT
@@ -19,7 +19,7 @@
 (function () {
     'use strict';
 
-const SCRIPT_VERSION = '1.8.8';
+const SCRIPT_VERSION = '1.8.9';
 
     function detectPlatform(url) {
         return /^https:\/\/jnftc\.jnbank\.com\.cn(?:\/|$)/i.test(url) ? 'jnftc' : 'yizhi';
@@ -28,7 +28,7 @@ const SCRIPT_VERSION = '1.8.8';
     const IS_JNFTC = PLATFORM === 'jnftc';
     const PLATFORM_NAME = IS_JNFTC ? '江南金培' : '易知';
 
-    console.log(`[${formatLogTimestamp()}]`, "【神奇海螺 v1.8.8】脚本初始化启动...");
+    console.log(`[${formatLogTimestamp()}]`, "【神奇海螺 v1.8.9】脚本初始化启动...");
 
     // 配置项
     const CONFIG = {
@@ -91,11 +91,12 @@ const SCRIPT_VERSION = '1.8.8';
     const ACCOUNT_EPOCH_KEY = '_kme_account_epoch';
     const ACCOUNT_LEARNING_KEYS = [STORAGE_KEYS.running, STORAGE_KEYS.handledCourses, STORAGE_KEYS.handledMaps,
         STORAGE_KEYS.mapProgress, STORAGE_KEYS.watchdog, STORAGE_KEYS.completionReplay, STORAGE_KEYS.failedVideos,
-        STORAGE_KEYS.diagnostics, STORAGE_KEYS.retryEpoch, STORAGE_KEYS.selectedTasks, STORAGE_KEYS.taskCatalog,
+        STORAGE_KEYS.diagnostics, STORAGE_KEYS.hudCache, STORAGE_KEYS.retryEpoch, STORAGE_KEYS.selectedTasks, STORAGE_KEYS.taskCatalog,
         STORAGE_KEYS.activeTabs, '_kme_worker_pending', '_jnftc_context',
         'jinpei_auto_running', 'jinpei_handled_courses', 'jinpei_handled_maps', 'jinpei_map_progress'];
     let accountStale = false;
     let accountStaleNotified = false;
+    let jnObservedEpoch;
 
     function accountFingerprint(value) {
         let hash = 2166136261;
@@ -139,11 +140,25 @@ const SCRIPT_VERSION = '1.8.8';
         if (accountStale) return true;
         try {
             const identity = readAccountIdentity();
-            if (!identity) return false;
+            if (!identity && !IS_JNFTC) return false;
             const shared = localStorage.getItem(ACCOUNT_ID_KEY);
             const previous = sessionStorage.getItem(ACCOUNT_SESSION_KEY);
             const sharedEpoch = localStorage.getItem(ACCOUNT_EPOCH_KEY);
             const ownEpoch = sessionStorage.getItem(ACCOUNT_EPOCH_KEY);
+            if (!identity) {
+                // 金培登录页未提供可验证的账号 ID。仅用已观察到的登出代次隔离旧页面。
+                if (jnObservedEpoch !== undefined && jnObservedEpoch !== sharedEpoch) {
+                    clearAccountLearningStorage(false);
+                    accountStale = true;
+                    return true;
+                }
+                const changedEpoch = ownEpoch !== sharedEpoch;
+                if (changedEpoch) clearAccountLearningStorage(false);
+                jnObservedEpoch = sharedEpoch;
+                if (sharedEpoch === null) sessionStorage.removeItem(ACCOUNT_EPOCH_KEY);
+                else sessionStorage.setItem(ACCOUNT_EPOCH_KEY, sharedEpoch);
+                return changedEpoch;
+            }
             if (identity === 'logged-out' && previous === 'logged-out' && shared && shared !== 'logged-out') {
                 clearAccountLearningStorage(false); accountStale = true; return true;
             }
@@ -160,7 +175,9 @@ const SCRIPT_VERSION = '1.8.8';
                 clearAccountLearningStorage(false);
             }
             sessionStorage.setItem(ACCOUNT_SESSION_KEY, identity);
-            sessionStorage.setItem(ACCOUNT_EPOCH_KEY, localStorage.getItem(ACCOUNT_EPOCH_KEY) || '');
+            const currentEpoch = localStorage.getItem(ACCOUNT_EPOCH_KEY);
+            sessionStorage.setItem(ACCOUNT_EPOCH_KEY, currentEpoch || '');
+            if (IS_JNFTC) jnObservedEpoch = currentEpoch;
             return changed || sharedEpoch !== ownEpoch || !!previous && previous !== identity;
         } catch (_) { return false; }
     }
@@ -176,11 +193,13 @@ const SCRIPT_VERSION = '1.8.8';
         if (accountStale) accountStaleNotified = true;
         courseOutcomeMemory.clear();
         taskCatalogMemory = []; taskCatalogAttemptAt = -Infinity; taskSelectionRenderKey = '';
+        jnFullTaskCatalog = null; jnPageTaskSnapshot = [];
+        taskCatalogMessage = '';
         completionReplayMemory = null; jnContext = {}; jnMedia = null; jnProgress = null;
         lastRetryEpoch = ''; diagnosticLogs = [];
         for (const key of ['currentTask', 'currentCourse', 'currentSubVideo', 'videoProgress', 'allCoursesProgress', 'courseTotalProgress']) state[key] = '';
         state.courseTotalPercent = 0;
-        renderTaskSelection(true); updateHUD(state.statusText);
+        renderTaskSelection(true); renderDiagnosticLogs(); updateHUD(state.statusText);
         return false;
     }
 
@@ -717,7 +736,7 @@ function getStorageItem(keyName, legacyKey) {
     const DIAGNOSTIC_LIMIT = 200;
     let diagnosticLogs = [];
     try {
-        const saved = JSON.parse(getStorageItem(STORAGE_KEYS.diagnostics) || '[]');
+        const saved = IS_JNFTC ? [] : JSON.parse(getStorageItem(STORAGE_KEYS.diagnostics) || '[]');
         if (Array.isArray(saved)) diagnosticLogs = saved.filter(entry => entry && Number.isFinite(entry.time) && typeof entry.message === 'string').slice(-DIAGNOSTIC_LIMIT);
     } catch (_) {}
 
@@ -732,7 +751,7 @@ function getStorageItem(keyName, legacyKey) {
             task: state.currentTask, course: state.currentCourse, sub: state.currentSubVideo,
             syncRetry: state.syncRetryCount, route: location.href.split(/[?#]/)[0].replace(/^https?:\/\/[^/]+/, '') });
         diagnosticLogs = diagnosticLogs.slice(-DIAGNOSTIC_LIMIT);
-        setStorageItem(STORAGE_KEYS.diagnostics, JSON.stringify(diagnosticLogs));
+        if (!IS_JNFTC) setStorageItem(STORAGE_KEYS.diagnostics, JSON.stringify(diagnosticLogs));
         renderDiagnosticLogs();
     }
 
@@ -1635,6 +1654,21 @@ function getStorageItem(keyName, legacyKey) {
         }
     }
 
+    function clearUpdateNotice() {
+        state.remoteVersion = '';
+        const badge = getHUDElement('jinpei-hud-update-badge');
+        if (badge) {
+            badge.innerText = '更新';
+            badge.title = '更新';
+            badge.style.display = 'none';
+        }
+        const header = getHUDElement('jinpei-hud-header');
+        if (header && header.classList?.contains('jinpei-collapsed')) {
+            const status = state.enabled ? (state.videoProgress || state.statusText || '运行中') : '已暂停';
+            header.title = `🐚 神奇海螺 · ${status} (点击展开)`;
+        }
+    }
+
     async function checkScriptUpdate(force = false) {
         if (typeof fetch !== 'function') return;
 
@@ -1663,6 +1697,7 @@ function getStorageItem(keyName, legacyKey) {
                     diagnosticConsole.log(`【神奇海螺】检测到新版本: v${remoteVersion} (当前: v${SCRIPT_VERSION})，可点击 HUD 上的更新按钮前往安装。`);
                 } else {
                     setLocalItem(STORAGE_KEYS.latestVersion, '');
+                    clearUpdateNotice();
                 }
             }
         } catch (_) {
@@ -1755,7 +1790,7 @@ function createHUD() {
 
         let cachedHUD = null;
         try {
-            cachedHUD = JSON.parse(getStorageItem(STORAGE_KEYS.hudCache)) || null;
+            if (!IS_JNFTC) cachedHUD = JSON.parse(getStorageItem(STORAGE_KEYS.hudCache)) || null;
         } catch (_) {}
 
         const initTask = state.currentTask || cachedHUD?.task || '';
@@ -1780,7 +1815,7 @@ function createHUD() {
                     <div id="jinpei-hud-dot" style="width: 8px; height: 8px; border-radius: 50%; background: ${dotBg}; animation: ${dotAnim}; flex-shrink: 0; ${isCollapsed ? 'position: absolute; top: 7px; right: 7px; width: 7px; height: 7px; box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.95); z-index: 2;' : ''}"></div>
                     <span id="jinpei-hud-icon" style="font-size: ${isCollapsed ? '21px' : '14px'}; flex-shrink: 0; line-height: 1;" title="${isCollapsed ? '点击展开神奇海螺' : ''}">🐚</span>
                     <span id="jinpei-hud-title-text" style="font-weight: 600; font-size: 13px; color: #0f172a; letter-spacing: 0.3px; white-space: nowrap; flex-shrink: 0; display: ${isCollapsed ? 'none' : 'inline'};">神奇海螺</span>
-                    <span id="jinpei-hud-version" style="font-size: 10px; color: #64748b; background: rgba(0, 0, 0, 0.05); padding: 1px 6px; border-radius: 4px; font-weight: 500; white-space: nowrap; flex-shrink: 0; display: ${isCollapsed ? 'none' : 'inline-block'};">v1.8.8</span>
+                    <span id="jinpei-hud-version" style="font-size: 10px; color: #64748b; background: rgba(0, 0, 0, 0.05); padding: 1px 6px; border-radius: 4px; font-weight: 500; white-space: nowrap; flex-shrink: 0; display: ${isCollapsed ? 'none' : 'inline-block'};">v1.8.9</span>
                     <a id="jinpei-hud-update-badge" href="${CONFIG.updateUrl}" target="_blank" rel="noopener noreferrer" style="font-size: 10px; color: #ffffff; background: linear-gradient(135deg, #f59e0b 0%, #ef4444 100%); padding: 1px 6px; border-radius: 4px; font-weight: 600; text-decoration: none; white-space: nowrap; flex-shrink: 0; display: ${hasUpdate && !isCollapsed ? 'inline-block' : 'none'}; cursor: pointer; animation: jinpei-pulse 2s infinite ease-in-out; margin-left: 2px;" title="${hasUpdate ? `发现新版本 v${state.remoteVersion}，点击跳转更新` : '更新'}">更新 v${state.remoteVersion || ''}</a>
                 </div>
                 <div id="jinpei-hud-header-right" style="display: ${isCollapsed ? 'none' : 'flex'}; align-items: center; gap: 6px; flex-shrink: 0; white-space: nowrap;">
@@ -2590,7 +2625,7 @@ function createHUD() {
         }
 
         try {
-            setStorageItem(STORAGE_KEYS.hudCache, JSON.stringify({
+            if (!IS_JNFTC) setStorageItem(STORAGE_KEYS.hudCache, JSON.stringify({
                 task: state.currentTask,
                 course: state.currentCourse,
                 allCoursesProg: state.allCoursesProgress,
@@ -3770,6 +3805,9 @@ function getTaskCards() {
     }
 
     let taskCatalogMemory = [];
+    // 金培列表涉及账号数据：仅保留本页观察到的快照，不读取跨页/跨账号的持久缓存。
+    let jnFullTaskCatalog = null;
+    let jnPageTaskSnapshot = [];
     let taskCatalogLoading = null;
     let taskCatalogAttemptAt = -Infinity;
     let taskCatalogMessage = '';
@@ -3779,6 +3817,7 @@ function getTaskCards() {
     }
 
     function getTaskCatalog() {
+        if (IS_JNFTC) return accountStale ? [] : (jnFullTaskCatalog ?? jnPageTaskSnapshot);
         try {
             const cache = JSON.parse(getLocalItem(STORAGE_KEYS.taskCatalog, 'null'));
             if (cache?.day === taskCatalogDay() && Array.isArray(cache.entries)) return cache.entries;
@@ -3920,9 +3959,11 @@ function getTaskCards() {
         if (!force && renderKey === taskSelectionRenderKey) return;
         taskSelectionRenderKey = renderKey;
         list.textContent = '';
-        if (!tasks.length || taskCatalogMessage) {
+        if (!tasks.length || taskCatalogMessage || (IS_JNFTC && jnFullTaskCatalog === null)) {
             const hint = document.createElement('div');
-            hint.textContent = taskCatalogMessage || '默认全选，展开或点击刷新即可读取任务列表。';
+            hint.textContent = taskCatalogMessage || (IS_JNFTC && jnFullTaskCatalog === null && tasks.length
+                ? '当前仅显示本页任务，刷新后可查看完整列表。'
+                : '默认全选，展开或点击刷新即可读取任务列表。');
             list.appendChild(hint);
         }
         for (const task of tasks) {
@@ -5058,6 +5099,7 @@ let jnReportPromise = null;
     }
 
     async function loadJnTaskCatalog(force = false) {
+        if (accountStale) return [];
         if (taskCatalogLoading) return taskCatalogLoading;
         if (!force && Date.now() - taskCatalogAttemptAt < 60000) return getTaskCatalog();
         taskCatalogAttemptAt = Date.now();
@@ -5070,9 +5112,10 @@ let jnReportPromise = null;
                 const tasks = await jnFetchTaskPages(url, controller.signal);
                 if (accountEpoch !== getLocalItem(ACCOUNT_EPOCH_KEY) || accountStale) return getTaskCatalog();
                 jnLoginWaiting = false;
-                saveTaskCatalog(tasks, Date.now());
+                jnFullTaskCatalog = [...new Map(tasks.map(task => [task.key, task])).values()];
                 taskCatalogMessage = getTaskCatalog().length ? '' : '暂无学习任务。';
             } catch (error) {
+                if (accountEpoch !== getLocalItem(ACCOUNT_EPOCH_KEY) || accountStale) return [];
                 if (error.message.includes('登录')) jnLoginWaiting = true;
                 taskCatalogMessage = error.name === 'AbortError' ? '任务读取超时，可点击刷新。' : error.message;
             } finally { clearTimeout(timeout); }
@@ -5384,7 +5427,7 @@ let jnReportPromise = null;
             if (!path.endsWith('/mydutylist.aspx')) { jnGo(jnTaskUrl()); return; }
             const tasks = jnReadTasks(document, location.href);
             if (!document.querySelector('#lblCurrDuty')) { updateHUD('等待金培学习任务加载...'); return; }
-            saveTaskCatalog(tasks, Date.now()); renderTaskSelection(true);
+            jnPageTaskSnapshot = tasks; renderTaskSelection(true);
             const selectedTasks = tasks.filter(task => isTaskKeySelected(task.key));
             const next = selectedTasks.find(task => !getHandledMaps().includes(task.key));
             if (!next) {
@@ -5475,6 +5518,6 @@ let jnReportPromise = null;
     setTimeout(mainLoop, 1000);
     checkScriptUpdate().catch(() => {});
 
-    recordDiagnostic('INFO', '脚本初始化 v1.8.8，运行状态：' + (state.enabled ? '已启动' : '待启动') + ' (防休眠: ' + (workerTimer.type === 'worker' ? 'Web Worker 独立线程 + Web Audio 静音保活' : '主线程计时器') + ')' + (accountResetOnStartup ? '；已清理上次账号的学习状态' : ''));
+    recordDiagnostic('INFO', '脚本初始化 v1.8.9，运行状态：' + (state.enabled ? '已启动' : '待启动') + ' (防休眠: ' + (workerTimer.type === 'worker' ? 'Web Worker 独立线程 + Web Audio 静音保活' : '主线程计时器') + ')' + (accountResetOnStartup ? '；已清理上次账号的学习状态' : ''));
 
 })();
