@@ -5385,10 +5385,18 @@ let jnReportPromise = null;
             const tasks = jnReadTasks(document, location.href);
             if (!document.querySelector('#lblCurrDuty')) { updateHUD('等待金培学习任务加载...'); return; }
             saveTaskCatalog(tasks, Date.now()); renderTaskSelection(true);
-            const next = tasks.find(task => isTaskKeySelected(task.key) && !getHandledMaps().includes(task.key));
+            const selectedTasks = tasks.filter(task => isTaskKeySelected(task.key));
+            const next = selectedTasks.find(task => !getHandledMaps().includes(task.key));
             if (!next) {
                 if (jnNextPage()) return;
-                pauseAutomation('已选金培任务检查结束；最终完成状态以平台为准。'); return;
+                if (!tasks.length) {
+                    pauseAutomation('当前金培任务页未识别到课程任务。请在任务中心手动查看；未识别不代表已完成。');
+                } else if (!selectedTasks.length) {
+                    pauseAutomation('当前金培任务页没有匹配已选范围的任务。请检查任务筛选；这不代表任务已完成。');
+                } else {
+                    pauseAutomation('当前页已选任务均有本地处理记录；请在金培任务中心核对实际完成状态。');
+                }
+                return;
             }
             jnContext = { dutyKey: next.key, dutyUrl: next.url, title: next.title, dutyTab: 0 };
             updateHUD('正在进入金培学习任务...', next.title);
