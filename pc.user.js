@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         神奇海螺
 // @namespace    https://github.com/gddagdda89/magic_conch
-// @version      1.8.9
+// @version      1.8.10
 // @description  易知与江南金培课程学习助手，自动识别平台，支持课程连播与学习状态检查
 // @author       gddagdda89
 // @license      MIT
@@ -19,7 +19,7 @@
 (function () {
     'use strict';
 
-const SCRIPT_VERSION = '1.8.9';
+const SCRIPT_VERSION = '1.8.10';
 
     function detectPlatform(url) {
         return /^https:\/\/jnftc\.jnbank\.com\.cn(?:\/|$)/i.test(url) ? 'jnftc' : 'yizhi';
@@ -28,7 +28,7 @@ const SCRIPT_VERSION = '1.8.9';
     const IS_JNFTC = PLATFORM === 'jnftc';
     const PLATFORM_NAME = IS_JNFTC ? '江南金培' : '易知';
 
-    console.log(`[${formatLogTimestamp()}]`, "【神奇海螺 v1.8.9】脚本初始化启动...");
+    console.log(`[${formatLogTimestamp()}]`, "【神奇海螺 v1.8.10】脚本初始化启动...");
 
     // 配置项
     const CONFIG = {
@@ -1815,7 +1815,7 @@ function createHUD() {
                     <div id="jinpei-hud-dot" style="width: 8px; height: 8px; border-radius: 50%; background: ${dotBg}; animation: ${dotAnim}; flex-shrink: 0; ${isCollapsed ? 'position: absolute; top: 7px; right: 7px; width: 7px; height: 7px; box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.95); z-index: 2;' : ''}"></div>
                     <span id="jinpei-hud-icon" style="font-size: ${isCollapsed ? '21px' : '14px'}; flex-shrink: 0; line-height: 1;" title="${isCollapsed ? '点击展开神奇海螺' : ''}">🐚</span>
                     <span id="jinpei-hud-title-text" style="font-weight: 600; font-size: 13px; color: #0f172a; letter-spacing: 0.3px; white-space: nowrap; flex-shrink: 0; display: ${isCollapsed ? 'none' : 'inline'};">神奇海螺</span>
-                    <span id="jinpei-hud-version" style="font-size: 10px; color: #64748b; background: rgba(0, 0, 0, 0.05); padding: 1px 6px; border-radius: 4px; font-weight: 500; white-space: nowrap; flex-shrink: 0; display: ${isCollapsed ? 'none' : 'inline-block'};">v1.8.9</span>
+                    <span id="jinpei-hud-version" style="font-size: 10px; color: #64748b; background: rgba(0, 0, 0, 0.05); padding: 1px 6px; border-radius: 4px; font-weight: 500; white-space: nowrap; flex-shrink: 0; display: ${isCollapsed ? 'none' : 'inline-block'};">v1.8.10</span>
                     <a id="jinpei-hud-update-badge" href="${CONFIG.updateUrl}" target="_blank" rel="noopener noreferrer" style="font-size: 10px; color: #ffffff; background: linear-gradient(135deg, #f59e0b 0%, #ef4444 100%); padding: 1px 6px; border-radius: 4px; font-weight: 600; text-decoration: none; white-space: nowrap; flex-shrink: 0; display: ${hasUpdate && !isCollapsed ? 'inline-block' : 'none'}; cursor: pointer; animation: jinpei-pulse 2s infinite ease-in-out; margin-left: 2px;" title="${hasUpdate ? `发现新版本 v${state.remoteVersion}，点击跳转更新` : '更新'}">更新 v${state.remoteVersion || ''}</a>
                 </div>
                 <div id="jinpei-hud-header-right" style="display: ${isCollapsed ? 'none' : 'flex'}; align-items: center; gap: 6px; flex-shrink: 0; white-space: nowrap;">
@@ -3781,7 +3781,7 @@ function createHUD() {
 
 function getTaskCards() {
         return Array.from(document.querySelectorAll('div.group.cursor-pointer, .grid > div'))
-            .filter(c => /学习地图|进行中|截止/.test(c.innerText || '') && c.offsetParent !== null);
+            .filter(c => /学习地图|进行中|截止|学时|课程|已学/.test(c.innerText || '') && c.offsetParent !== null);
     }
 
     function getTaskSelection() {
@@ -3835,8 +3835,28 @@ function getTaskCards() {
 
     function rememberTaskCards(cards) {
         if (!cards.length) return;
-        saveTaskCatalog([...getTaskCatalog(), ...cards.map(card => ({ key: taskSelectionKey(card),
-            title: (card.innerText || '').split('\n')[0].trim(), completed: isItemCompleted(card) }))]);
+        const catalog = getTaskCatalog();
+        const knownTitles = new Set(catalog.filter(item => !String(item.key).startsWith('title:')).map(item => item.title));
+        const extra = [];
+        let changed = false;
+        for (const card of cards) {
+            const item = {
+                key: taskSelectionKey(card),
+                title: (() => {
+                    const lines = (card.innerText || '').split(/\r?\n/).map(text => text.trim()).filter(Boolean);
+                    return lines.find(line => !/^\d{1,2}:\d{2}$/.test(line)) || '学习地图';
+                })(),
+                completed: isItemCompleted(card),
+            };
+            if (String(item.key).startsWith('title:') && knownTitles.has(item.title)) continue;
+            const existing = catalog.find(entry => entry.key === item.key);
+            if (existing) {
+                if (existing.completed !== item.completed) { existing.completed = item.completed; changed = true; }
+                continue;
+            }
+            extra.push(item);
+        }
+        if (extra.length || changed) saveTaskCatalog([...catalog, ...extra]);
     }
 
     // 复用平台已登录的请求客户端，仅查询任务列表，不修改播放器或学习上报。
@@ -3874,8 +3894,8 @@ function getTaskCards() {
                         if (String(response?.code) !== '1000' || !Array.isArray(response.data?.records)) throw new Error('任务列表读取失败');
                         const records = response.data.records;
                         for (const item of records) {
-                            if (Number(item.taskType) === 1 && typeof item.taskId === 'string') {
-                                entries.push({ key: item.taskId, title: String(item.taskName || item.name || '学习地图') });
+                            if ((Number(item.taskType) === 1 || Number(item.taskType) === 2) && typeof item.taskId === 'string') {
+                                entries.push({ key: item.taskId, title: String(item.taskName || item.name || '学习地图'), taskType: Number(item.taskType) });
                             }
                         }
                         seen += records.length;
@@ -3923,7 +3943,7 @@ function getTaskCards() {
         setManagedTimeout(() => {
             if (!isTaskKeySelected(task.key)) { pauseAutomation('任务选择已改变，请重新开始。'); return; }
             if (card) simulateHumanClick(card);
-            else location.href = CONFIG.myTaskUrl.replace('/my/myTask', '/training/detail/' + encodeURIComponent(task.key));
+            else location.href = CONFIG.myTaskUrl.replace('/my/myTask', (task.taskType === 2 ? '/courseplay/' : '/training/detail/') + encodeURIComponent(task.key));
             waitForPageReady('任务学习入口加载', () =>
                 (location.href.includes('/home/training/detail/') && !!getStudyEntryButton()) || isStudyPageReady());
         }, 1000);
@@ -5518,6 +5538,6 @@ let jnReportPromise = null;
     setTimeout(mainLoop, 1000);
     checkScriptUpdate().catch(() => {});
 
-    recordDiagnostic('INFO', '脚本初始化 v1.8.9，运行状态：' + (state.enabled ? '已启动' : '待启动') + ' (防休眠: ' + (workerTimer.type === 'worker' ? 'Web Worker 独立线程 + Web Audio 静音保活' : '主线程计时器') + ')' + (accountResetOnStartup ? '；已清理上次账号的学习状态' : ''));
+    recordDiagnostic('INFO', '脚本初始化 v1.8.10，运行状态：' + (state.enabled ? '已启动' : '待启动') + ' (防休眠: ' + (workerTimer.type === 'worker' ? 'Web Worker 独立线程 + Web Audio 静音保活' : '主线程计时器') + ')' + (accountResetOnStartup ? '；已清理上次账号的学习状态' : ''));
 
 })();

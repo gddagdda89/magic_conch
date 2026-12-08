@@ -1,6 +1,6 @@
     function getTaskCards() {
         return Array.from(document.querySelectorAll('div.group.cursor-pointer, .grid > div'))
-            .filter(c => /学习地图|进行中|截止/.test(c.innerText || '') && c.offsetParent !== null);
+            .filter(c => /学习地图|进行中|截止|学时|课程|已学/.test(c.innerText || '') && c.offsetParent !== null);
     }
 
     function getTaskSelection() {
@@ -54,8 +54,28 @@
 
     function rememberTaskCards(cards) {
         if (!cards.length) return;
-        saveTaskCatalog([...getTaskCatalog(), ...cards.map(card => ({ key: taskSelectionKey(card),
-            title: (card.innerText || '').split('\n')[0].trim(), completed: isItemCompleted(card) }))]);
+        const catalog = getTaskCatalog();
+        const knownTitles = new Set(catalog.filter(item => !String(item.key).startsWith('title:')).map(item => item.title));
+        const extra = [];
+        let changed = false;
+        for (const card of cards) {
+            const item = {
+                key: taskSelectionKey(card),
+                title: (() => {
+                    const lines = (card.innerText || '').split(/\r?\n/).map(text => text.trim()).filter(Boolean);
+                    return lines.find(line => !/^\d{1,2}:\d{2}$/.test(line)) || '学习地图';
+                })(),
+                completed: isItemCompleted(card),
+            };
+            if (String(item.key).startsWith('title:') && knownTitles.has(item.title)) continue;
+            const existing = catalog.find(entry => entry.key === item.key);
+            if (existing) {
+                if (existing.completed !== item.completed) { existing.completed = item.completed; changed = true; }
+                continue;
+            }
+            extra.push(item);
+        }
+        if (extra.length || changed) saveTaskCatalog([...catalog, ...extra]);
     }
 
     // 复用平台已登录的请求客户端，仅查询任务列表，不修改播放器或学习上报。
@@ -93,8 +113,8 @@
                         if (String(response?.code) !== '1000' || !Array.isArray(response.data?.records)) throw new Error('任务列表读取失败');
                         const records = response.data.records;
                         for (const item of records) {
-                            if (Number(item.taskType) === 1 && typeof item.taskId === 'string') {
-                                entries.push({ key: item.taskId, title: String(item.taskName || item.name || '学习地图') });
+                            if ((Number(item.taskType) === 1 || Number(item.taskType) === 2) && typeof item.taskId === 'string') {
+                                entries.push({ key: item.taskId, title: String(item.taskName || item.name || '学习地图'), taskType: Number(item.taskType) });
                             }
                         }
                         seen += records.length;
@@ -142,7 +162,7 @@
         setManagedTimeout(() => {
             if (!isTaskKeySelected(task.key)) { pauseAutomation('任务选择已改变，请重新开始。'); return; }
             if (card) simulateHumanClick(card);
-            else location.href = CONFIG.myTaskUrl.replace('/my/myTask', '/training/detail/' + encodeURIComponent(task.key));
+            else location.href = CONFIG.myTaskUrl.replace('/my/myTask', (task.taskType === 2 ? '/courseplay/' : '/training/detail/') + encodeURIComponent(task.key));
             waitForPageReady('任务学习入口加载', () =>
                 (location.href.includes('/home/training/detail/') && !!getStudyEntryButton()) || isStudyPageReady());
         }, 1000);
