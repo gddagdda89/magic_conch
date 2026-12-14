@@ -6,73 +6,31 @@ const srcDir = path.join(__dirname, 'src');
 const outputFile = path.join(__dirname, 'pc.js');
 const userScriptOutputFile = path.join(__dirname, 'pc.user.js');
 
+const lockPath = path.join(__dirname, 'package-lock.json');
+
+function validateVersion(version) {
+    if (typeof version !== 'string' || !/^\d+\.\d+\.\d+$/.test(version)) {
+        throw new Error('Expected a three-part version (e.g. 1.2.3).');
+    }
+    return version;
+}
+
 function getPackageVersion() {
-    if (fs.existsSync(pkgPath)) {
-        try {
-            const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
-            if (pkg.version) return pkg.version;
-        } catch (_) {}
-    }
-    return null;
+    return validateVersion(JSON.parse(fs.readFileSync(pkgPath, 'utf8')).version);
 }
 
+// Explicit release command only. A normal build never rewrites src/ or manifests.
 function syncVersion(version) {
-    if (!version || !fs.existsSync(srcDir)) return;
-
-    // 1. 同步 package.json
-    if (fs.existsSync(pkgPath)) {
-        try {
-            const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
-            if (pkg.version !== version) {
-                pkg.version = version;
-                fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n', 'utf8');
-            }
-        } catch (_) {}
-    }
-
-    // 2. 同步 01-header.js
-    const headerPath = path.join(srcDir, '01-header.js');
-    if (fs.existsSync(headerPath)) {
-        let content = fs.readFileSync(headerPath, 'utf8');
-        content = content.replace(/(^\/\/\s*@version\s+)\S+/m, `$1${version}`);
-        fs.writeFileSync(headerPath, content, 'utf8');
-    }
-
-    // 3. 同步 02-config.js
-    const configPath = path.join(srcDir, '02-config.js');
-    if (fs.existsSync(configPath)) {
-        let content = fs.readFileSync(configPath, 'utf8');
-        content = content.replace(/(const\s+SCRIPT_VERSION\s*=\s*')[^']+(';)/, `$1${version}$2`);
-        content = content.replace(/(【神奇海螺\s*v)[^】]+(】)/, `$1${version}$2`);
-        fs.writeFileSync(configPath, content, 'utf8');
-    }
-
-    // 4. 同步 11-hud.js
-    const hudPath = path.join(srcDir, '11-hud.js');
-    if (fs.existsSync(hudPath)) {
-        let content = fs.readFileSync(hudPath, 'utf8');
-        content = content.replace(/(id="jinpei-hud-version"[^>]*>v)[^<]+(<\/span>)/, `$1${version}$2`);
-        fs.writeFileSync(hudPath, content, 'utf8');
-    }
-
-    // 5. 同步 18-main.js
-    const mainPath = path.join(srcDir, '18-main.js');
-    if (fs.existsSync(mainPath)) {
-        let content = fs.readFileSync(mainPath, 'utf8');
-        content = content.replace(/(脚本初始化\s+v)[0-9.]+(\s*[，,])/g, `$1${version}$2`);
-        fs.writeFileSync(mainPath, content, 'utf8');
-    }
+    validateVersion(version);
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+    const lock = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+    pkg.version = lock.version = lock.packages[''].version = version;
+    fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n');
+    fs.writeFileSync(lockPath, JSON.stringify(lock, null, 2) + '\n');
 }
 
-function build(options = {}) {
-    if (!fs.existsSync(srcDir)) {
-        throw new Error(`Source directory not found: ${srcDir}`);
-    }
-
-    const version = options.version || getPackageVersion();
-    if (version && !options.checkOnly) {
-        syncVersion(version);
-    }
+function build() {
+    const version = getPackageVersion();
 
     const headerPath = path.join(srcDir, '01-header.js');
     if (!fs.existsSync(headerPath)) {
@@ -92,19 +50,20 @@ function build(options = {}) {
     const body = bodyParts.join('\n\n');
 
     const content = `${header}\n\n(function () {\n    'use strict';\n\n${body}\n\n})();\n`;
-    return content;
+    return content.replaceAll('__SCRIPT_VERSION__', version);
 }
 
 if (require.main === module) {
-    const isCheck = process.argv.includes('--check');
-    const versionArg = process.argv.find(a => /^\d+\.\d+\.\d+$/.test(a) || a.startsWith('--set-version='));
-    const explicitVersion = versionArg ? versionArg.replace('--set-version=', '') : null;
-
-    if (explicitVersion) {
-        syncVersion(explicitVersion);
+    const args = process.argv.slice(2);
+    const isCheck = args.includes('--check');
+    if (args.length > 1) {
+        throw new Error('Use --check or a version, not both.');
+    }
+    if (!isCheck && args.length) {
+        syncVersion(args[0].replace(/^--set-version=/, ''));
     }
 
-    const content = build({ checkOnly: isCheck });
+    const content = build();
 
     if (isCheck) {
         if (!fs.existsSync(outputFile)) {
@@ -130,7 +89,7 @@ if (require.main === module) {
     } else {
         fs.writeFileSync(outputFile, content, 'utf8');
         fs.writeFileSync(userScriptOutputFile, content, 'utf8');
-        const ver = explicitVersion || getPackageVersion() || 'unknown';
+        const ver = getPackageVersion();
         console.log(`Successfully built ${outputFile} and ${userScriptOutputFile} (v${ver}) from ${srcDir} (${fs.readdirSync(srcDir).length} modules).`);
     }
 }

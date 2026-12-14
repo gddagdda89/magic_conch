@@ -1623,10 +1623,7 @@ function getStorageItem(keyName, legacyKey) {
         root.appendChild(style);
     }
 
-// ==========================================
-    // HUD 版本自检与更新提醒模块
-    // 定时异步比对远程最新版本，在 HUD 上以醒目徽标提示用户一键更新
-    // ==========================================
+// Version discovery and caching. No dependency on the HUD or its state.
     function semverCompare(a, b) {
         const pa = String(a).split('.').map(n => parseInt(n, 10) || 0);
         const pb = String(b).split('.').map(n => parseInt(n, 10) || 0);
@@ -1639,6 +1636,34 @@ function getStorageItem(keyName, legacyKey) {
         return 0;
     }
 
+    function getCachedUpdateVersion() {
+        const version = getLocalItem(STORAGE_KEYS.latestVersion, '');
+        return semverCompare(version, SCRIPT_VERSION) > 0 ? version : '';
+    }
+
+    // Only a valid remote response is authoritative. A skipped/failed check
+    // must not clear a previously cached notice or advance the check time.
+    async function checkScriptUpdate(force = false) {
+        if (typeof fetch !== 'function') return null;
+        const lastCheck = parseInt(getLocalItem(STORAGE_KEYS.lastUpdateCheck, '0'), 10) || 0;
+        if (!force && Date.now() - lastCheck < CONFIG.updateCheckInterval) return null;
+
+        try {
+            const resp = await fetch(CONFIG.updateUrl, { cache: 'no-cache' });
+            if (!resp.ok) return null;
+            const match = (await resp.text()).match(/^\/\/[ \t]*@version[ \t]+(\d+\.\d+\.\d+)[ \t]*\r?$/m);
+            if (!match) return null;
+            const version = match[1];
+            const hasUpdate = semverCompare(version, SCRIPT_VERSION) > 0;
+            setLocalItem(STORAGE_KEYS.lastUpdateCheck, String(Date.now()));
+            setLocalItem(STORAGE_KEYS.latestVersion, hasUpdate ? version : '');
+            return { version, hasUpdate };
+        } catch (_) {
+            return null;
+        }
+    }
+
+// Render cached data immediately, then reconcile with the remote result.
     function applyUpdateNotice(remoteVersion) {
         state.remoteVersion = remoteVersion;
         const badge = getHUDElement('jinpei-hud-update-badge');
@@ -1669,40 +1694,18 @@ function getStorageItem(keyName, legacyKey) {
         }
     }
 
-    async function checkScriptUpdate(force = false) {
-        if (typeof fetch !== 'function') return;
+    async function refreshUpdateNotice(force = false) {
+        const cachedVersion = getCachedUpdateVersion();
+        if (cachedVersion) applyUpdateNotice(cachedVersion);
 
-        // 先读取已缓存的最新版本
-        const cachedVersion = getLocalItem(STORAGE_KEYS.latestVersion, '');
-        if (cachedVersion && semverCompare(cachedVersion, SCRIPT_VERSION) > 0) {
-            applyUpdateNotice(cachedVersion);
-        }
-
-        const lastCheck = parseInt(getLocalItem(STORAGE_KEYS.lastUpdateCheck, '0'), 10) || 0;
-        if (!force && Date.now() - lastCheck < CONFIG.updateCheckInterval) {
+        const result = await checkScriptUpdate(force);
+        if (!result) return;
+        if (!result.hasUpdate) {
+            clearUpdateNotice();
             return;
         }
-
-        try {
-            const resp = await fetch(CONFIG.updateUrl, { cache: 'no-cache' });
-            if (!resp.ok) return;
-            const text = await resp.text();
-            const match = text.match(/\/\/\s*@version\s+([0-9.]+)/);
-            if (match && match[1]) {
-                const remoteVersion = match[1].trim();
-                setLocalItem(STORAGE_KEYS.lastUpdateCheck, String(Date.now()));
-                if (semverCompare(remoteVersion, SCRIPT_VERSION) > 0) {
-                    setLocalItem(STORAGE_KEYS.latestVersion, remoteVersion);
-                    applyUpdateNotice(remoteVersion);
-                    diagnosticConsole.log(`【神奇海螺】检测到新版本: v${remoteVersion} (当前: v${SCRIPT_VERSION})，可点击 HUD 上的更新按钮前往安装。`);
-                } else {
-                    setLocalItem(STORAGE_KEYS.latestVersion, '');
-                    clearUpdateNotice();
-                }
-            }
-        } catch (_) {
-            // 静默容错，不干扰主要播放流程
-        }
+        applyUpdateNotice(result.version);
+        diagnosticConsole.log(`【神奇海螺】检测到新版本: v${result.version} (当前: v${SCRIPT_VERSION})，可点击 HUD 上的更新按钮前往安装。`);
     }
 
 function createHUD() {
@@ -1782,10 +1785,7 @@ function createHUD() {
         const dotBg = state.enabled ? "#10b981" : "#f59e0b";
         const dotAnim = state.enabled ? "jinpei-pulse 2s infinite ease-in-out" : "jinpei-amber-pulse 2s infinite ease-in-out";
 
-        const cachedVer = getLocalItem(STORAGE_KEYS.latestVersion, '');
-        if (cachedVer && semverCompare(cachedVer, SCRIPT_VERSION) > 0) {
-            state.remoteVersion = cachedVer;
-        }
+        state.remoteVersion = getCachedUpdateVersion() || state.remoteVersion;
         const hasUpdate = Boolean(state.remoteVersion && semverCompare(state.remoteVersion, SCRIPT_VERSION) > 0);
 
         let cachedHUD = null;
@@ -5536,7 +5536,7 @@ let jnReportPromise = null;
     if (!IS_JNFTC) enableAntiPause();
     const workerTimer = createWorkerInterval(mainLoop, CONFIG.checkInterval);
     setTimeout(mainLoop, 1000);
-    checkScriptUpdate().catch(() => {});
+    refreshUpdateNotice().catch(() => {});
 
     recordDiagnostic('INFO', '脚本初始化 v1.8.10，运行状态：' + (state.enabled ? '已启动' : '待启动') + ' (防休眠: ' + (workerTimer.type === 'worker' ? 'Web Worker 独立线程 + Web Audio 静音保活' : '主线程计时器') + ')' + (accountResetOnStartup ? '；已清理上次账号的学习状态' : ''));
 

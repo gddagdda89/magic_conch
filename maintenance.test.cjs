@@ -63,9 +63,65 @@ test('an authoritative no-update response clears cached and visible update state
         getHUDElement: id => id.endsWith('badge') ? badge : header,
         fetch: async () => ({ ok: true, text: async () => '// @version 1.8.9' }),
     });
-    await vm.runInContext(source('10-hud-updater') + '\ncheckScriptUpdate(true)', c);
+    await vm.runInContext(source('10-check-update') + '\n' + source('10-hud-updater') + '\nrefreshUpdateNotice(true)', c);
     assert.equal(data.getItem('latest'), '');
     assert.equal(state.remoteVersion, '');
     assert.equal(badge.style.display, 'none');
     assert.doesNotMatch(header.title, /发现新版本/);
+});
+
+function updateFixture(fetch) {
+    const data = storage(new Map([['latest', '2.0.0']]));
+    const context = vm.createContext({
+        CONFIG: { updateUrl: 'https://example.invalid/', updateCheckInterval: 60000 },
+        SCRIPT_VERSION: '1.8.10',
+        STORAGE_KEYS: { latestVersion: 'latest', lastUpdateCheck: 'last' },
+        getLocalItem: (key, fallback) => data.getItem(key) ?? fallback,
+        setLocalItem: data.setItem, fetch,
+    });
+    vm.runInContext(source('10-check-update'), context);
+    return { context, data };
+}
+
+test('update check returns data without a HUD and respects the cache interval', async () => {
+    let calls = 0;
+    const { context, data } = updateFixture(async () => {
+        calls++;
+        return { ok: true, text: async () => '// @version 2.1.0\r\n' };
+    });
+    const result = await context.checkScriptUpdate();
+    assert.equal(result.version, '2.1.0');
+    assert.equal(result.hasUpdate, true);
+    assert.equal(data.getItem('latest'), '2.1.0');
+    assert.equal(await context.checkScriptUpdate(), null);
+    assert.equal(calls, 1);
+    await context.checkScriptUpdate(true);
+    assert.equal(calls, 2);
+});
+
+test('unavailable, failed and malformed responses preserve the last valid result', async () => {
+    for (const fetch of [undefined, async () => { throw new Error('offline'); },
+        async () => ({ ok: false }), async () => ({ ok: true, text: async () => '// @version 7.x' })]) {
+        const { context, data } = updateFixture(fetch);
+        assert.equal(await context.checkScriptUpdate(), null);
+        assert.equal(data.getItem('latest'), '2.0.0');
+        assert.equal(data.getItem('last'), null);
+    }
+});
+
+test('cached update renders before the request finishes, then the fresh version replaces it', async () => {
+    let finish;
+    const { context } = updateFixture(() => new Promise(resolve => { finish = resolve; }));
+    const badge = { style: {} };
+    Object.assign(context, {
+        state: {}, getHUDElement: id => id.endsWith('badge') ? badge : null,
+        diagnosticConsole: { log() {} },
+    });
+    vm.runInContext(source('10-hud-updater'), context);
+    const pending = context.refreshUpdateNotice();
+    assert.equal(badge.innerText, '更新 v2.0.0');
+    finish({ ok: true, text: async () => '// @version 2.0.1' });
+    await pending;
+    assert.equal(badge.innerText, '更新 v2.0.1');
+    assert.equal(context.state.remoteVersion, '2.0.1');
 });
