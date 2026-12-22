@@ -14,13 +14,14 @@
         localStorage.setItem(STORAGE_KEYS.selectedTasks, JSON.stringify(selection));
     }
 
-    function taskSelectionKey(card) {
-        return getTaskIdFromCard(card) || 'title:' + (card.innerText || '').split('\n')[0].trim();
-    }
-
-    function isTaskKeySelected(key) {
+    function isTaskKeySelected(key, catalog) {
         const selection = getTaskSelection();
-        return selection.mode === 'all' || selection.ids.includes(key);
+        if (selection.mode === 'all' || selection.ids.includes(key)) return true;
+        // 旧版手动选择保存裸 ID。仅在目录证明该 ID 唯一且是独立课程时沿用。
+        if (IS_JNFTC || !/^courseplay_\d+$/.test(key)) return false;
+        const id = key.slice(11);
+        const possible = (catalog || getTaskCatalog()).filter(task => taskIdOf(task) === id);
+        return selection.ids.includes(id) && possible.length === 1 && possible[0].key === key;
     }
 
     let taskCatalogMemory = [];
@@ -39,43 +40,71 @@
         if (IS_JNFTC) return accountStale ? [] : (jnFullTaskCatalog ?? jnPageTaskSnapshot);
         try {
             const cache = JSON.parse(getLocalItem(STORAGE_KEYS.taskCatalog, 'null'));
-            if (cache?.day === taskCatalogDay() && Array.isArray(cache.entries)) return cache.entries;
+            if (cache?.day === taskCatalogDay() && Array.isArray(cache.entries)) return cache.entries.map(normalizeCatalogTask);
         } catch (_) {}
         return taskCatalogMemory;
     }
 
+    function normalizeCatalogTask(item) {
+        const type = taskTypeOf(item.taskType);
+        return { ...item, key: taskRouteKey(taskIdOf(item), type), taskType: type };
+    }
+
     function saveTaskCatalog(entries, fetchedAt) {
-        taskCatalogMemory = [...new Map(entries.filter(item => item.key && item.title).map(item => [item.key, item])).values()];
+        taskCatalogMemory = [...new Map(entries.filter(item => item.key && item.title).map(normalizeCatalogTask)
+            .map(item => [item.key, item])).values()];
         if (fetchedAt === undefined) {
             try { fetchedAt = JSON.parse(getLocalItem(STORAGE_KEYS.taskCatalog, 'null'))?.fetchedAt; } catch (_) {}
         }
         setLocalItem(STORAGE_KEYS.taskCatalog, JSON.stringify({ day: taskCatalogDay(), entries: taskCatalogMemory, fetchedAt }));
     }
 
+    function cardTitle(card) {
+        return (card.innerText || '').split(/\r?\n/).map(line => line.trim())
+            .find(line => line && !/^\d{1,2}:\d{2}$/.test(line)) || '';
+    }
+
     function rememberTaskCards(cards) {
         if (!cards.length) return;
         const catalog = getTaskCatalog();
-        const knownTitles = new Set(catalog.filter(item => !String(item.key).startsWith('title:')).map(item => item.title));
-        const extra = [];
-        let changed = false;
+        const before = JSON.stringify(catalog);
+        const conflicts = new Set();
         for (const card of cards) {
-            const item = {
-                key: taskSelectionKey(card),
-                title: (() => {
-                    const lines = (card.innerText || '').split(/\r?\n/).map(text => text.trim()).filter(Boolean);
-                    return lines.find(line => !/^\d{1,2}:\d{2}$/.test(line)) || '学习地图';
-                })(),
-                completed: isItemCompleted(card),
-            };
-            if (String(item.key).startsWith('title:') && knownTitles.has(item.title)) continue;
-            const existing = catalog.find(entry => entry.key === item.key);
-            if (existing) {
-                if (existing.completed !== item.completed) { existing.completed = item.completed; changed = true; }
-                continue;
+            const info = readTaskCard(card), title = cardTitle(card);
+            if (!title) continue;
+            const same = catalog.filter(item => info.id ? taskIdOf(item) === info.id : !info.id && item.title === title);
+            const known = same.filter(item => item.taskType === info.type && info.type);
+            const matches = known.length ? known : same;
+            if (info.conflict || (info.type && !known.length && same.some(item => item.taskType && item.typeSource === 'catalog')) ||
+                (!info.type && matches.length > 1)) {
+                for (const item of matches) conflicts.add(item);
+                if (matches.length) continue;
             }
-            extra.push(item);
+            // 同名不是身份。没有可核验 ID 的卡片不修改有 ID 的任务状态，也不代点。
+            if (!info.id && same.some(item => !item.key.startsWith('title:'))) continue;
+            let item = matches.find(entry => !entry.taskType || !info.type || info.type === entry.taskType);
+            if (!item) { item = { key: info.id || 'title:' + title, title }; catalog.push(item); }
+            if (info.type && !item.taskType) {
+                item.taskType = info.type; item.typeSource = info.source;
+                item.key = taskRouteKey(info.id, info.type);
+            }
+            if (info.conflict) conflicts.add(item);
+            else if (info.type && info.type === item.taskType) delete item.routeConflict;
+            if (!item.routeConflict) item.completed = isItemCompleted(card);
         }
-        if (extra.length || changed) saveTaskCatalog([...catalog, ...extra]);
+        for (const item of conflicts) item.routeConflict = true;
+        if (JSON.stringify(catalog) !== before) saveTaskCatalog(catalog);
+    }
+
+    function cardForTask(task, cards) {
+        // 对同 ID 的地图/独立课程，不能只按数字选择卡片。
+        const candidates = cards.filter(card => {
+            const info = readTaskCard(card);
+            if (!info.id) return !info.conflict && task.key.startsWith('title:') && cardTitle(card) === task.title;
+            return !info.conflict && info.id === taskIdOf(task) &&
+                (info.type ? info.type === task.taskType : getTaskCatalog().filter(item => taskIdOf(item) === info.id).length === 1);
+        });
+        return candidates.length === 1 ? candidates[0] : null;
     }
 
     // 复用平台已登录的请求客户端，仅查询任务列表，不修改播放器或学习上报。
@@ -114,7 +143,7 @@
                         const records = response.data.records;
                         for (const item of records) {
                             if ((Number(item.taskType) === 1 || Number(item.taskType) === 2) && typeof item.taskId === 'string') {
-                                entries.push({ key: item.taskId, title: String(item.taskName || item.name || '学习地图'), taskType: Number(item.taskType) });
+                                entries.push({ key: item.taskId, title: String(item.taskName || item.name || '学习地图'), taskType: Number(item.taskType), typeSource: 'catalog' });
                             }
                         }
                         seen += records.length;
@@ -126,7 +155,14 @@
                     timer = setTimeout(() => { controller?.abort(); reject(new Error('任务列表加载超时')); }, 5000);
                 })]);
                 if (accountEpoch !== getLocalItem(ACCOUNT_EPOCH_KEY) || accountStale) return getTaskCatalog();
-                saveTaskCatalog(entries, Date.now());
+                const prior = new Map(getTaskCatalog().map(item => [item.key, item]));
+                const fresh = entries.map(normalizeCatalogTask).map(item => {
+                    const old = prior.get(item.key);
+                    // 列表接口只返回类型，不提供完成证据；同一类型的卡片标记不能被空字段覆盖。
+                    return old && old.taskType === item.taskType && old.completed !== undefined ?
+                        { ...item, completed: old.completed } : item;
+                });
+                saveTaskCatalog(fresh, Date.now());
                 taskCatalogMessage = entries.length ? '' : '今天暂无学习地图。';
             } catch (error) {
                 taskCatalogMessage = `${error.message}；可点击刷新，已有任务仍可选择。`;
@@ -138,10 +174,24 @@
         try { return await taskCatalogLoading; } finally { taskCatalogLoading = null; }
     }
 
+    function processedStandaloneScopes() {
+        const processed = new Set(getCourseOutcomes().map(value => value.mapId).filter(id => /^courseplay_\d+$/.test(id)));
+        // 老版本跨页保留的按课程分组记录；无需枚举本地存储，也不将其视作平台任务完成证明。
+        for (const key of getHandledCourses()) {
+            const match = /^(courseplay_\d+)::.+$/.exec(key);
+            if (match) processed.add(match[1]);
+        }
+        return processed;
+    }
+
     function getPendingTasks(cards = []) {
         rememberTaskCards(cards);
         const handled = getHandledMaps();
-        return getTaskCatalog().filter(task => isTaskKeySelected(task.key) && !task.completed &&
+        const catalog = getTaskCatalog();
+        // 旧版独立课程已经记录在 courseplay_<id> 命名空间，不代表任务中心已确认完成。
+        const processed = processedStandaloneScopes();
+        return catalog.filter(task => isTaskKeySelected(task.key, catalog) && !task.completed &&
+            !(task.taskType === 2 && processed.has(task.key)) &&
             !handled.includes(task.key) && !(task.key.startsWith('title:') && handled.includes(task.title)));
     }
 
@@ -155,14 +205,46 @@
     }
 
     function enterAssignedTask(task, card) {
+        const kind = taskTypeOf(task.taskType), id = taskIdOf(task);
+        const source = task.typeSource === 'catalog' ? 'catalog' :
+            ['card-link', 'card-type'].includes(task.typeSource) ? task.typeSource : kind ? 'cached-type' : 'unknown';
+        const entry = new URL(location.href);
+        if (!/\/home\/my\/myTask\/?$/.test(entry.pathname)) return;
+        const priorCourse = !kind && (processedStandaloneScopes().has('courseplay_' + id) ||
+            (task.key.startsWith('title:') && getCourseOutcomes().some(value => /^courseplay_\d+$/.test(value.mapId) && value.title === task.title)));
+        // 原生可点击卡片自身就是入口；此时不推测类型、不构造 URL。已有同号课程处理记录时不重入。
+        const nativeOnly = !kind && card && readTaskCard(card).opaque && !priorCourse;
+        if ((!kind && !nativeOnly) || task.routeConflict || (!nativeOnly && !/^\d+$/.test(id))) {
+            routeDiagnostic('WARN', 'hold', kind, source, task.routeConflict ? 'type-conflict' : priorCourse ? 'ambiguous-processed-course' : 'unverified-entry', priorCourse ? 'verify-on-platform' : 'pending');
+            pauseAutomation('任务入口类型未能核实或信息冲突，已暂停。请刷新任务列表，或从平台任务卡手动进入。', true);
+            return;
+        }
         state.isActionPending = true;
         state.currentTask = task.title;
         if (!registerTabHeartbeat('', '正在进入任务', task.key)) throw new Error('无法保存任务分配，已暂停');
         updateHUD(`进入任务: ${task.title}`, task.title);
         setManagedTimeout(() => {
             if (!isTaskKeySelected(task.key)) { pauseAutomation('任务选择已改变，请重新开始。'); return; }
+            if (location.href !== entry.href) {
+                pauseAutomation('任务页已变化，取消旧入口操作。');
+                return;
+            }
+            const cards = getTaskCards();
+            const current = getPendingTasks(cards).find(item => item.key === task.key);
+            if (!current || taskTypeOf(current.taskType) !== kind || current.routeConflict ||
+                (card && (card.isConnected === false || cardForTask(current, cards) !== card))) {
+                routeDiagnostic('WARN', 'hold', kind, source, 'evidence-changed', 'verify-on-platform');
+                pauseAutomation('任务入口或状态已变化，取消旧入口操作。', true);
+                return;
+            }
+            routeDiagnostic('INFO', 'enter', kind, source, card ? 'platform-card' : 'typed-route', 'pending');
             if (card) simulateHumanClick(card);
-            else location.href = CONFIG.myTaskUrl.replace('/my/myTask', (task.taskType === 2 ? '/courseplay/' : '/training/detail/') + encodeURIComponent(task.key));
+            else {
+                // 即使原来在其他租户，也不使用配置里的硬编码地址拼接。
+                entry.pathname = entry.pathname.replace(/my\/myTask\/?$/, (kind === 2 ? 'courseplay/' : 'training/detail/') + id);
+                entry.search = ''; entry.hash = '';
+                location.href = entry.href;
+            }
             waitForPageReady('任务学习入口加载', () =>
                 (location.href.includes('/home/training/detail/') && !!getStudyEntryButton()) || isStudyPageReady());
         }, 1000);
@@ -220,8 +302,7 @@
             label.append(checkbox, text);
             checkbox.addEventListener('change', () => {
                 if (state.enabled) return;
-                const previous = getTaskSelection();
-                const ids = new Set(previous.mode === 'all' ? getTaskCatalog().map(item => item.key) : previous.ids);
+                const ids = new Set(tasks.filter(item => isTaskKeySelected(item.key, tasks)).map(item => item.key));
                 if (checkbox.checked) ids.add(task.key); else ids.delete(task.key);
                 saveTaskSelection({ mode: 'ids', ids: [...ids] });
             });

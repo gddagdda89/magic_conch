@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         神奇海螺
 // @namespace    https://github.com/gddagdda89/magic_conch
-// @version      1.8.10
+// @version      1.8.11
 // @description  易知与江南金培课程学习助手，自动识别平台，支持课程连播与学习状态检查
 // @author       gddagdda89
 // @license      MIT
@@ -19,7 +19,7 @@
 (function () {
     'use strict';
 
-const SCRIPT_VERSION = '1.8.10';
+const SCRIPT_VERSION = '1.8.11';
 
     function detectPlatform(url) {
         return /^https:\/\/jnftc\.jnbank\.com\.cn(?:\/|$)/i.test(url) ? 'jnftc' : 'yizhi';
@@ -28,7 +28,7 @@ const SCRIPT_VERSION = '1.8.10';
     const IS_JNFTC = PLATFORM === 'jnftc';
     const PLATFORM_NAME = IS_JNFTC ? '江南金培' : '易知';
 
-    console.log(`[${formatLogTimestamp()}]`, "【神奇海螺 v1.8.10】脚本初始化启动...");
+    console.log(`[${formatLogTimestamp()}]`, "【神奇海螺 v1.8.11】脚本初始化启动...");
 
     // 配置项
     const CONFIG = {
@@ -747,9 +747,19 @@ function getStorageItem(keyName, legacyKey) {
             if (typeof value === 'string') return value;
             try { return JSON.stringify(value) ?? String(value); } catch (_) { return String(value); }
         }).join(' ').slice(0, 1200);
-        diagnosticLogs.push({ time: Date.now(), level, tab: TAB_ID, message, platform: PLATFORM_NAME,
+        appendDiagnostic({ time: Date.now(), level, tab: TAB_ID, message, platform: PLATFORM_NAME,
             task: state.currentTask, course: state.currentCourse, sub: state.currentSubVideo,
             syncRetry: state.syncRetryCount, route: location.href.split(/[?#]/)[0].replace(/^https?:\/\/[^/]+/, '') });
+    }
+
+    function routeDiagnostic(level, action, type, source, reason, status) {
+        const kind = type === 1 ? 'map' : type === 2 ? 'course' : 'unknown';
+        appendDiagnostic({ time: Date.now(), tab: TAB_ID, level, platform: '-', route: action === 'denied' ? 'denied' : 'task-list',
+            message: `任务导航 action=${action} type=${kind} source=${source} reason=${reason} state=${status}` });
+    }
+
+    function appendDiagnostic(entry) {
+        diagnosticLogs.push(entry);
         diagnosticLogs = diagnosticLogs.slice(-DIAGNOSTIC_LIMIT);
         if (!IS_JNFTC) setStorageItem(STORAGE_KEYS.diagnostics, JSON.stringify(diagnosticLogs));
         renderDiagnosticLogs();
@@ -965,14 +975,14 @@ function getStorageItem(keyName, legacyKey) {
         activeTimers.clear();
     }
 
-    function pauseAutomation(message) {
+    function pauseAutomation(message, diagnosticRecorded = false) {
         chapterCatalogRuntime = null;
         chapterCatalogWaitPending = false;
         chapterCatalogWaitGeneration++;
         learningRecordPending = false;
         pageWaitGeneration++;
         pageWaitActive = false;
-        diagnosticConsole.warn('自动学习暂停：', message);
+        if (!diagnosticRecorded) diagnosticConsole.warn('自动学习暂停：', message);
         completionReplayGeneration++;
         completionReplayMemory = null;
         removeStorageItem(STORAGE_KEYS.completionReplay);
@@ -1815,7 +1825,7 @@ function createHUD() {
                     <div id="jinpei-hud-dot" style="width: 8px; height: 8px; border-radius: 50%; background: ${dotBg}; animation: ${dotAnim}; flex-shrink: 0; ${isCollapsed ? 'position: absolute; top: 7px; right: 7px; width: 7px; height: 7px; box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.95); z-index: 2;' : ''}"></div>
                     <span id="jinpei-hud-icon" style="font-size: ${isCollapsed ? '21px' : '14px'}; flex-shrink: 0; line-height: 1;" title="${isCollapsed ? '点击展开神奇海螺' : ''}">🐚</span>
                     <span id="jinpei-hud-title-text" style="font-weight: 600; font-size: 13px; color: #0f172a; letter-spacing: 0.3px; white-space: nowrap; flex-shrink: 0; display: ${isCollapsed ? 'none' : 'inline'};">神奇海螺</span>
-                    <span id="jinpei-hud-version" style="font-size: 10px; color: #64748b; background: rgba(0, 0, 0, 0.05); padding: 1px 6px; border-radius: 4px; font-weight: 500; white-space: nowrap; flex-shrink: 0; display: ${isCollapsed ? 'none' : 'inline-block'};">v1.8.10</span>
+                    <span id="jinpei-hud-version" style="font-size: 10px; color: #64748b; background: rgba(0, 0, 0, 0.05); padding: 1px 6px; border-radius: 4px; font-weight: 500; white-space: nowrap; flex-shrink: 0; display: ${isCollapsed ? 'none' : 'inline-block'};">v1.8.11</span>
                     <a id="jinpei-hud-update-badge" href="${CONFIG.updateUrl}" target="_blank" rel="noopener noreferrer" style="font-size: 10px; color: #ffffff; background: linear-gradient(135deg, #f59e0b 0%, #ef4444 100%); padding: 1px 6px; border-radius: 4px; font-weight: 600; text-decoration: none; white-space: nowrap; flex-shrink: 0; display: ${hasUpdate && !isCollapsed ? 'inline-block' : 'none'}; cursor: pointer; animation: jinpei-pulse 2s infinite ease-in-out; margin-left: 2px;" title="${hasUpdate ? `发现新版本 v${state.remoteVersion}，点击跳转更新` : '更新'}">更新 v${state.remoteVersion || ''}</a>
                 </div>
                 <div id="jinpei-hud-header-right" style="display: ${isCollapsed ? 'none' : 'flex'}; align-items: center; gap: 6px; flex-shrink: 0; white-space: nowrap;">
@@ -2311,6 +2321,10 @@ function createHUD() {
 
         // 开始 / 暂停切换
         toggleBtn.addEventListener('click', () => {
+            if (!state.enabled && isDeniedTaskRoute()) {
+                updateHUD('平台提示无权访问；请从任务中心手动核对权限，此页不能启动。');
+                return;
+            }
             if (!state.enabled) {
                 const selection = getTaskSelection();
                 if (selection.mode === 'ids' && !selection.ids.length) {
@@ -3131,19 +3145,42 @@ function createHUD() {
         return '';
     }
 
-    // 从任务卡片提取 Task ID
-    function getTaskIdFromCard(card) {
-        if (!card) return "";
-        const platformId = getPlatformEntityId(card, 'task');
-        if (platformId) return platformId;
-        const id = (typeof card.getAttribute === 'function' ? (card.getAttribute('data-id') || card.getAttribute('id')) : null) || (card.dataset && card.dataset.id);
-        if (id) return id;
-        const link = typeof card.querySelector === 'function' ? card.querySelector('a[href*="/training/"]') : null;
-        if (link) {
-            const m = link.href.match(/\/training\/(?:detail|study)\/(\d+)/);
-            if (m) return m[1];
+    function taskTypeOf(value) {
+        return value === 1 || value === '1' ? 1 : value === 2 || value === '2' ? 2 : 0;
+    }
+
+    function taskRouteKey(id, type) {
+        return type === 2 ? 'courseplay_' + id : id;
+    }
+
+    function taskIdOf(task) {
+        return taskTypeOf(task.taskType) === 2 ? String(task.key).replace(/^courseplay_/, '') : String(task.key);
+    }
+
+    // 仅采信当前站点、同一租户下完整的入口路径；标题和通用 ID 不能证明任务类型。
+    function readTaskCard(card) {
+        if (!card) return { id: '', type: 0, source: 'unknown' };
+        const declared = card.getAttribute?.('data-task-type');
+        const type = taskTypeOf(declared);
+        const id = String(getPlatformEntityId(card, 'task') || card.dataset?.id || card.getAttribute?.('id') || '');
+        const links = [...(card.matches?.('a[href]') ? [card] : []), ...Array.from(card.querySelectorAll?.('a[href]') || [])];
+        let route;
+        let conflict = declared !== null && declared !== undefined && !type;
+        for (const link of links) {
+            try {
+                const here = new URL(location.href), url = new URL(link.href, here);
+                if (url.origin !== here.origin) { conflict = true; continue; }
+                const parts = url.pathname.match(/^(.*\/home\/)(training\/(?:detail|study)|courseplay)\/(\d+)\/?$/);
+                if (!parts) continue;
+                const item = { type: parts[2] === 'courseplay' ? 2 : 1, id: parts[3] };
+                if (!here.pathname.startsWith(parts[1]) ||
+                    (id && id !== item.id) || (type && type !== item.type) ||
+                    (route && (route.id !== item.id || route.type !== item.type))) conflict = true;
+                route = item;
+            } catch (_) { /* 不能证明类型 */ }
         }
-        return "";
+        return { id: id || route?.id || '', type: type || route?.type || 0, conflict, opaque: !links.length,
+            source: conflict ? 'conflict' : type ? 'card-type' : route ? 'card-link' : 'unknown' };
     }
 
     // 从课程条目提取唯一标识（优先 ID，兜底标题）
@@ -3795,13 +3832,14 @@ function getTaskCards() {
         localStorage.setItem(STORAGE_KEYS.selectedTasks, JSON.stringify(selection));
     }
 
-    function taskSelectionKey(card) {
-        return getTaskIdFromCard(card) || 'title:' + (card.innerText || '').split('\n')[0].trim();
-    }
-
-    function isTaskKeySelected(key) {
+    function isTaskKeySelected(key, catalog) {
         const selection = getTaskSelection();
-        return selection.mode === 'all' || selection.ids.includes(key);
+        if (selection.mode === 'all' || selection.ids.includes(key)) return true;
+        // 旧版手动选择保存裸 ID。仅在目录证明该 ID 唯一且是独立课程时沿用。
+        if (IS_JNFTC || !/^courseplay_\d+$/.test(key)) return false;
+        const id = key.slice(11);
+        const possible = (catalog || getTaskCatalog()).filter(task => taskIdOf(task) === id);
+        return selection.ids.includes(id) && possible.length === 1 && possible[0].key === key;
     }
 
     let taskCatalogMemory = [];
@@ -3820,43 +3858,71 @@ function getTaskCards() {
         if (IS_JNFTC) return accountStale ? [] : (jnFullTaskCatalog ?? jnPageTaskSnapshot);
         try {
             const cache = JSON.parse(getLocalItem(STORAGE_KEYS.taskCatalog, 'null'));
-            if (cache?.day === taskCatalogDay() && Array.isArray(cache.entries)) return cache.entries;
+            if (cache?.day === taskCatalogDay() && Array.isArray(cache.entries)) return cache.entries.map(normalizeCatalogTask);
         } catch (_) {}
         return taskCatalogMemory;
     }
 
+    function normalizeCatalogTask(item) {
+        const type = taskTypeOf(item.taskType);
+        return { ...item, key: taskRouteKey(taskIdOf(item), type), taskType: type };
+    }
+
     function saveTaskCatalog(entries, fetchedAt) {
-        taskCatalogMemory = [...new Map(entries.filter(item => item.key && item.title).map(item => [item.key, item])).values()];
+        taskCatalogMemory = [...new Map(entries.filter(item => item.key && item.title).map(normalizeCatalogTask)
+            .map(item => [item.key, item])).values()];
         if (fetchedAt === undefined) {
             try { fetchedAt = JSON.parse(getLocalItem(STORAGE_KEYS.taskCatalog, 'null'))?.fetchedAt; } catch (_) {}
         }
         setLocalItem(STORAGE_KEYS.taskCatalog, JSON.stringify({ day: taskCatalogDay(), entries: taskCatalogMemory, fetchedAt }));
     }
 
+    function cardTitle(card) {
+        return (card.innerText || '').split(/\r?\n/).map(line => line.trim())
+            .find(line => line && !/^\d{1,2}:\d{2}$/.test(line)) || '';
+    }
+
     function rememberTaskCards(cards) {
         if (!cards.length) return;
         const catalog = getTaskCatalog();
-        const knownTitles = new Set(catalog.filter(item => !String(item.key).startsWith('title:')).map(item => item.title));
-        const extra = [];
-        let changed = false;
+        const before = JSON.stringify(catalog);
+        const conflicts = new Set();
         for (const card of cards) {
-            const item = {
-                key: taskSelectionKey(card),
-                title: (() => {
-                    const lines = (card.innerText || '').split(/\r?\n/).map(text => text.trim()).filter(Boolean);
-                    return lines.find(line => !/^\d{1,2}:\d{2}$/.test(line)) || '学习地图';
-                })(),
-                completed: isItemCompleted(card),
-            };
-            if (String(item.key).startsWith('title:') && knownTitles.has(item.title)) continue;
-            const existing = catalog.find(entry => entry.key === item.key);
-            if (existing) {
-                if (existing.completed !== item.completed) { existing.completed = item.completed; changed = true; }
-                continue;
+            const info = readTaskCard(card), title = cardTitle(card);
+            if (!title) continue;
+            const same = catalog.filter(item => info.id ? taskIdOf(item) === info.id : !info.id && item.title === title);
+            const known = same.filter(item => item.taskType === info.type && info.type);
+            const matches = known.length ? known : same;
+            if (info.conflict || (info.type && !known.length && same.some(item => item.taskType && item.typeSource === 'catalog')) ||
+                (!info.type && matches.length > 1)) {
+                for (const item of matches) conflicts.add(item);
+                if (matches.length) continue;
             }
-            extra.push(item);
+            // 同名不是身份。没有可核验 ID 的卡片不修改有 ID 的任务状态，也不代点。
+            if (!info.id && same.some(item => !item.key.startsWith('title:'))) continue;
+            let item = matches.find(entry => !entry.taskType || !info.type || info.type === entry.taskType);
+            if (!item) { item = { key: info.id || 'title:' + title, title }; catalog.push(item); }
+            if (info.type && !item.taskType) {
+                item.taskType = info.type; item.typeSource = info.source;
+                item.key = taskRouteKey(info.id, info.type);
+            }
+            if (info.conflict) conflicts.add(item);
+            else if (info.type && info.type === item.taskType) delete item.routeConflict;
+            if (!item.routeConflict) item.completed = isItemCompleted(card);
         }
-        if (extra.length || changed) saveTaskCatalog([...catalog, ...extra]);
+        for (const item of conflicts) item.routeConflict = true;
+        if (JSON.stringify(catalog) !== before) saveTaskCatalog(catalog);
+    }
+
+    function cardForTask(task, cards) {
+        // 对同 ID 的地图/独立课程，不能只按数字选择卡片。
+        const candidates = cards.filter(card => {
+            const info = readTaskCard(card);
+            if (!info.id) return !info.conflict && task.key.startsWith('title:') && cardTitle(card) === task.title;
+            return !info.conflict && info.id === taskIdOf(task) &&
+                (info.type ? info.type === task.taskType : getTaskCatalog().filter(item => taskIdOf(item) === info.id).length === 1);
+        });
+        return candidates.length === 1 ? candidates[0] : null;
     }
 
     // 复用平台已登录的请求客户端，仅查询任务列表，不修改播放器或学习上报。
@@ -3895,7 +3961,7 @@ function getTaskCards() {
                         const records = response.data.records;
                         for (const item of records) {
                             if ((Number(item.taskType) === 1 || Number(item.taskType) === 2) && typeof item.taskId === 'string') {
-                                entries.push({ key: item.taskId, title: String(item.taskName || item.name || '学习地图'), taskType: Number(item.taskType) });
+                                entries.push({ key: item.taskId, title: String(item.taskName || item.name || '学习地图'), taskType: Number(item.taskType), typeSource: 'catalog' });
                             }
                         }
                         seen += records.length;
@@ -3907,7 +3973,14 @@ function getTaskCards() {
                     timer = setTimeout(() => { controller?.abort(); reject(new Error('任务列表加载超时')); }, 5000);
                 })]);
                 if (accountEpoch !== getLocalItem(ACCOUNT_EPOCH_KEY) || accountStale) return getTaskCatalog();
-                saveTaskCatalog(entries, Date.now());
+                const prior = new Map(getTaskCatalog().map(item => [item.key, item]));
+                const fresh = entries.map(normalizeCatalogTask).map(item => {
+                    const old = prior.get(item.key);
+                    // 列表接口只返回类型，不提供完成证据；同一类型的卡片标记不能被空字段覆盖。
+                    return old && old.taskType === item.taskType && old.completed !== undefined ?
+                        { ...item, completed: old.completed } : item;
+                });
+                saveTaskCatalog(fresh, Date.now());
                 taskCatalogMessage = entries.length ? '' : '今天暂无学习地图。';
             } catch (error) {
                 taskCatalogMessage = `${error.message}；可点击刷新，已有任务仍可选择。`;
@@ -3919,10 +3992,24 @@ function getTaskCards() {
         try { return await taskCatalogLoading; } finally { taskCatalogLoading = null; }
     }
 
+    function processedStandaloneScopes() {
+        const processed = new Set(getCourseOutcomes().map(value => value.mapId).filter(id => /^courseplay_\d+$/.test(id)));
+        // 老版本跨页保留的按课程分组记录；无需枚举本地存储，也不将其视作平台任务完成证明。
+        for (const key of getHandledCourses()) {
+            const match = /^(courseplay_\d+)::.+$/.exec(key);
+            if (match) processed.add(match[1]);
+        }
+        return processed;
+    }
+
     function getPendingTasks(cards = []) {
         rememberTaskCards(cards);
         const handled = getHandledMaps();
-        return getTaskCatalog().filter(task => isTaskKeySelected(task.key) && !task.completed &&
+        const catalog = getTaskCatalog();
+        // 旧版独立课程已经记录在 courseplay_<id> 命名空间，不代表任务中心已确认完成。
+        const processed = processedStandaloneScopes();
+        return catalog.filter(task => isTaskKeySelected(task.key, catalog) && !task.completed &&
+            !(task.taskType === 2 && processed.has(task.key)) &&
             !handled.includes(task.key) && !(task.key.startsWith('title:') && handled.includes(task.title)));
     }
 
@@ -3936,14 +4023,46 @@ function getTaskCards() {
     }
 
     function enterAssignedTask(task, card) {
+        const kind = taskTypeOf(task.taskType), id = taskIdOf(task);
+        const source = task.typeSource === 'catalog' ? 'catalog' :
+            ['card-link', 'card-type'].includes(task.typeSource) ? task.typeSource : kind ? 'cached-type' : 'unknown';
+        const entry = new URL(location.href);
+        if (!/\/home\/my\/myTask\/?$/.test(entry.pathname)) return;
+        const priorCourse = !kind && (processedStandaloneScopes().has('courseplay_' + id) ||
+            (task.key.startsWith('title:') && getCourseOutcomes().some(value => /^courseplay_\d+$/.test(value.mapId) && value.title === task.title)));
+        // 原生可点击卡片自身就是入口；此时不推测类型、不构造 URL。已有同号课程处理记录时不重入。
+        const nativeOnly = !kind && card && readTaskCard(card).opaque && !priorCourse;
+        if ((!kind && !nativeOnly) || task.routeConflict || (!nativeOnly && !/^\d+$/.test(id))) {
+            routeDiagnostic('WARN', 'hold', kind, source, task.routeConflict ? 'type-conflict' : priorCourse ? 'ambiguous-processed-course' : 'unverified-entry', priorCourse ? 'verify-on-platform' : 'pending');
+            pauseAutomation('任务入口类型未能核实或信息冲突，已暂停。请刷新任务列表，或从平台任务卡手动进入。', true);
+            return;
+        }
         state.isActionPending = true;
         state.currentTask = task.title;
         if (!registerTabHeartbeat('', '正在进入任务', task.key)) throw new Error('无法保存任务分配，已暂停');
         updateHUD(`进入任务: ${task.title}`, task.title);
         setManagedTimeout(() => {
             if (!isTaskKeySelected(task.key)) { pauseAutomation('任务选择已改变，请重新开始。'); return; }
+            if (location.href !== entry.href) {
+                pauseAutomation('任务页已变化，取消旧入口操作。');
+                return;
+            }
+            const cards = getTaskCards();
+            const current = getPendingTasks(cards).find(item => item.key === task.key);
+            if (!current || taskTypeOf(current.taskType) !== kind || current.routeConflict ||
+                (card && (card.isConnected === false || cardForTask(current, cards) !== card))) {
+                routeDiagnostic('WARN', 'hold', kind, source, 'evidence-changed', 'verify-on-platform');
+                pauseAutomation('任务入口或状态已变化，取消旧入口操作。', true);
+                return;
+            }
+            routeDiagnostic('INFO', 'enter', kind, source, card ? 'platform-card' : 'typed-route', 'pending');
             if (card) simulateHumanClick(card);
-            else location.href = CONFIG.myTaskUrl.replace('/my/myTask', (task.taskType === 2 ? '/courseplay/' : '/training/detail/') + encodeURIComponent(task.key));
+            else {
+                // 即使原来在其他租户，也不使用配置里的硬编码地址拼接。
+                entry.pathname = entry.pathname.replace(/my\/myTask\/?$/, (kind === 2 ? 'courseplay/' : 'training/detail/') + id);
+                entry.search = ''; entry.hash = '';
+                location.href = entry.href;
+            }
             waitForPageReady('任务学习入口加载', () =>
                 (location.href.includes('/home/training/detail/') && !!getStudyEntryButton()) || isStudyPageReady());
         }, 1000);
@@ -4001,8 +4120,7 @@ function getTaskCards() {
             label.append(checkbox, text);
             checkbox.addEventListener('change', () => {
                 if (state.enabled) return;
-                const previous = getTaskSelection();
-                const ids = new Set(previous.mode === 'all' ? getTaskCatalog().map(item => item.key) : previous.ids);
+                const ids = new Set(tasks.filter(item => isTaskKeySelected(item.key, tasks)).map(item => item.key));
                 if (checkbox.checked) ids.add(task.key); else ids.delete(task.key);
                 saveTaskSelection({ mode: 'ids', ids: [...ids] });
             });
@@ -4078,7 +4196,7 @@ function getTaskCards() {
                 await navigator.locks.request('_kme_task_scheduler', () => {
                     if (!state.enabled || location.href !== url || generation !== claimGeneration) return;
                     const task = pickNextTask(getPendingTasks(cards));
-                    if (task) enterAssignedTask(task, cards.find(card => taskSelectionKey(card) === task.key));
+                    if (task) enterAssignedTask(task, cardForTask(task, cards));
                     else {
                         registerTabHeartbeat('', '等待其他任务空闲', '');
                         updateHUD('已选任务暂时没有空闲课程，等待其他窗口推进...');
@@ -4086,6 +4204,10 @@ function getTaskCards() {
                 });
             } else {
                 const outcomes = getCourseOutcomes();
+                const standalone = processedStandaloneScopes();
+                if (getTaskCatalog().some(task => task.taskType === 2 && !task.completed && isTaskKeySelected(task.key) && standalone.has(task.key))) {
+                    routeDiagnostic('INFO', 'skip-reentry', 2, 'course-outcome', 'no-task-completion-marker', 'processed-not-confirmed');
+                }
                 const skipped = outcomes.filter(value => value.status === 'skipped').length;
                 const exams = outcomes.filter(value => value.status === 'exam').length;
                 pauseAutomation(skipped || exams
@@ -4149,7 +4271,7 @@ function getTaskCards() {
         if (pageWaitActive || learningRecordPending || chapterCatalogWaitPending) return;
         const selection = getTaskSelection();
         const mapId = getCurrentMapId();
-        if (selection?.mode === 'ids' && mapId && !selection.ids.includes(mapId) && !selection.ids.includes('title:' + state.currentTask)) {
+        if (selection?.mode === 'ids' && mapId && !isTaskKeySelected(mapId) && !selection.ids.includes('title:' + state.currentTask)) {
             pauseAutomation('当前学习地图未勾选，已暂停。请在 HUD 中修改选择。');
             return;
         }
@@ -5478,8 +5600,19 @@ let jnReportPromise = null;
 // ==========================================
     // 5. 主循环调度器
     // ==========================================
+    function isDeniedTaskRoute() {
+        return !IS_JNFTC && /(?:^|\/)noauthpage\/?$/i.test(new URL(location.href).pathname);
+    }
     function mainLoop() {
         if (!syncAccountContext()) return;
+        if (isDeniedTaskRoute()) {
+            createHUD();
+            if (state.enabled) {
+                routeDiagnostic('WARN', 'denied', 0, 'platform-route', 'access-denied', 'paused');
+                pauseAutomation('平台提示无权访问，已停止且不会自动重试。请从任务中心手动核对当前账号的权限。', true);
+            }
+            return;
+        }
         syncRetryEpoch();
         sampleBackgroundHealth();
         if (typeof handleMinimizationChange === 'function' && !getNativeHidden() && state.minimizedAt) {
@@ -5538,6 +5671,6 @@ let jnReportPromise = null;
     setTimeout(mainLoop, 1000);
     checkScriptUpdate().catch(() => {});
 
-    recordDiagnostic('INFO', '脚本初始化 v1.8.10，运行状态：' + (state.enabled ? '已启动' : '待启动') + ' (防休眠: ' + (workerTimer.type === 'worker' ? 'Web Worker 独立线程 + Web Audio 静音保活' : '主线程计时器') + ')' + (accountResetOnStartup ? '；已清理上次账号的学习状态' : ''));
+    recordDiagnostic('INFO', '脚本初始化 v1.8.11，运行状态：' + (state.enabled ? '已启动' : '待启动') + ' (防休眠: ' + (workerTimer.type === 'worker' ? 'Web Worker 独立线程 + Web Audio 静音保活' : '主线程计时器') + ')' + (accountResetOnStartup ? '；已清理上次账号的学习状态' : ''));
 
 })();

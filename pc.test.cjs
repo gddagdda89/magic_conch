@@ -92,7 +92,7 @@ function setup(initialStorage = [], initialLocalStorage = [], shared = {}) {
     };
     vm.createContext(context);
     const source = fs.readFileSync(path.join(__dirname, 'pc.js'), 'utf8');
-    vm.runInContext(source.replace(/\}\)\(\);\s*$/, 'CONFIG.enableJitter = false; CONFIG.debugPlayback = true; window.testApi = { makeNativeFunction, enableLockStealth, enableStorageStealth, jnParseExamPlans, jnApplyExamPlan, jnSubmitRating, jnReportStudyTime, jnParseAnswers, jnAnswerQuestions, jnStartExam, jnHandleExam, syncAccountContext, readAccountIdentity, detectPlatform, jnRoot, jnUrl, jnReadTasks, jnReadVideos, jnHandleDuty, jnHandleCourse, jnHandlePlayer, handleJnPlatform, pauseJnPlayback, setJnContext: value => { jnContext = value; jnSave(); }, getJnContext: () => jnContext, isItemCompleted, getAllSubVideoItems, replayVideoTail, state, switchToNextSubVideoOrCourse, mainLoop, pauseAutomation, calculateCourseTotalProgress, detectCourseExam, getHandledCourses, markCourseHandled, isCourseHandled, getHandledMaps, markMapHandled, getCourseItems, autoDismissDialogs, updateHUD, simulateHumanClick, randomBetween, setManagedTimeout, STORAGE_KEYS, getStorageItem, setStorageItem, removeStorageItem, CONFIG, checkWatchdog, getWatchdogState, setWatchdogState, clearWatchdogState, markSubVideoFailed, isSubVideoFailed, getFailedSubVideos, watchdogRuntime, getConcurrencySetting, setConcurrencySetting, getActiveTabs, registerTabHeartbeat, unregisterTab, isCourseBusyByOtherTab, tryClaimCourseSlot, TAB_ID, waitForPageReady, recordDiagnostic, observeVideoPlayback, formatDiagnosticLogs, clearDiagnosticLogs, copyDiagnosticLogs, getCourseOutcomes, saveCourseOutcome, getCourseDisposition, getPlatformEntityId, getCurrentCourseId, getSubVideoKey, getCourseKeyFromItem, getTaskIdFromCard, getTaskSelection, saveTaskSelection, getTaskCatalog, saveTaskCatalog, loadTaskCatalog, pickNextTask, spawnTaskWorker, isTaskKeySelected, handleMyTaskPage, retrySkippedCourses, reconcileBeforeReplay, readPlatformLearningRecord, directoryDurationSeconds, createWorkerInterval, checkScriptUpdate, semverCompare, handleMinimizationChange, formatMinimizationDuration, getHUDElement, createHUD, startAudioKeepAlive, stopAudioKeepAlive, isAudioKeepAliveActive, sampleBackgroundHealth, backgroundHealthText, backgroundHealth, reconcileBackgroundRecovery }; })();'), context);
+    vm.runInContext(source.replace(/\}\)\(\);\s*$/, 'CONFIG.enableJitter = false; CONFIG.debugPlayback = true; window.testApi = { makeNativeFunction, enableLockStealth, enableStorageStealth, jnParseExamPlans, jnApplyExamPlan, jnSubmitRating, jnReportStudyTime, jnParseAnswers, jnAnswerQuestions, jnStartExam, jnHandleExam, syncAccountContext, readAccountIdentity, detectPlatform, jnRoot, jnUrl, jnReadTasks, jnReadVideos, jnHandleDuty, jnHandleCourse, jnHandlePlayer, handleJnPlatform, pauseJnPlayback, setJnContext: value => { jnContext = value; jnSave(); }, getJnContext: () => jnContext, isItemCompleted, getAllSubVideoItems, replayVideoTail, state, switchToNextSubVideoOrCourse, mainLoop, pauseAutomation, calculateCourseTotalProgress, detectCourseExam, getHandledCourses, markCourseHandled, isCourseHandled, getHandledMaps, markMapHandled, getCourseItems, autoDismissDialogs, updateHUD, simulateHumanClick, randomBetween, setManagedTimeout, STORAGE_KEYS, getStorageItem, setStorageItem, removeStorageItem, CONFIG, checkWatchdog, getWatchdogState, setWatchdogState, clearWatchdogState, markSubVideoFailed, isSubVideoFailed, getFailedSubVideos, watchdogRuntime, getConcurrencySetting, setConcurrencySetting, getActiveTabs, registerTabHeartbeat, unregisterTab, isCourseBusyByOtherTab, tryClaimCourseSlot, TAB_ID, waitForPageReady, recordDiagnostic, observeVideoPlayback, formatDiagnosticLogs, clearDiagnosticLogs, copyDiagnosticLogs, getCourseOutcomes, saveCourseOutcome, getCourseDisposition, getPlatformEntityId, getCurrentCourseId, getSubVideoKey, getCourseKeyFromItem, getPendingTasks, getTaskSelection, saveTaskSelection, getTaskCatalog, saveTaskCatalog, loadTaskCatalog, pickNextTask, spawnTaskWorker, isTaskKeySelected, handleMyTaskPage, retrySkippedCourses, reconcileBeforeReplay, readPlatformLearningRecord, directoryDurationSeconds, createWorkerInterval, checkScriptUpdate, semverCompare, handleMinimizationChange, formatMinimizationDuration, getHUDElement, createHUD, startAudioKeepAlive, stopAudioKeepAlive, isAudioKeepAliveActive, sampleBackgroundHealth, backgroundHealthText, backgroundHealth, reconcileBackgroundRecovery }; })();'), context);
     timers.clear(); // 初始化主循环由测试显式调用。
     function advance(ms) {
         const end = now + ms;
@@ -2946,4 +2946,124 @@ test('后台诊断只观察当前金培课件的同源上报，不将请求当�
     assert.match(t.backgroundHealthText(), /上报请求：1秒前/);
     assert.equal(t.current.completed, false);
     assert.equal(t.next.clicks, 0);
+});
+
+const taskCenter = 'https://example.test/acme/home/my/myTask';
+function typedTasks(records, url = taskCenter) {
+    const t = setup([], [], { url });
+    t.fixture.items = [];
+    t.context.window.webpackChunkwmy_pc = { push(chunk) { chunk[2](id => id === 90025 ? { Z: {
+        async post() { return { code: '1000', data: { total: records.length, records } }; },
+    } } : { kT: '/api' }); } };
+    return t;
+}
+
+test('task entry routes come from explicit kind, keep large IDs exact and stay in the current tenant', async () => {
+    for (const [type, route] of [[1, 'training/detail/'], [2, 'courseplay/']]) {
+        const id = '9999999999999999999';
+        const t = typedTasks([{ taskType: String(type), taskId: id, taskName: 'fixture course' }], taskCenter + '?private=omit-me');
+        await t.mainLoop(); t.advance(1000);
+        assert.equal(t.context.location.href, taskCenter.replace('my/myTask', route + id));
+        const log = JSON.parse(t.getStorageItem(t.STORAGE_KEYS.diagnostics)).find(e => e.message.includes('action=enter'));
+        assert.match(log.message, /source=catalog reason=typed-route/);
+        assert.doesNotMatch(JSON.stringify(log), /9999999999999999999|private|omit-me|fixture course|example\.test/);
+    }
+});
+
+test('processed standalone video cannot complete or suppress a map with the same numeric ID', async () => {
+    const t = typedTasks([1, 2].map(taskType => ({ taskType, taskId: '771', taskName: 'same title' })));
+    t.context.location.href = taskCenter.replace('my/myTask', 'courseplay/771');
+    assert.equal(t.saveCourseOutcome('completed'), true);
+    t.context.location.href = taskCenter;
+    await t.loadTaskCatalog(true);
+    assert.deepEqual(Array.from(t.getPendingTasks(), t => t.key), ['771']);
+    assert.deepEqual(Array.from(t.getTaskCatalog(), t => t.key), ['771', 'courseplay_771']);
+    assert.equal(t.getTaskCatalog().some(task => task.completed), false);
+    t.saveTaskSelection({mode:'ids',ids:['courseplay_771']});
+    await t.mainLoop(); t.advance(2000);
+    assert.equal(t.state.enabled, false);
+    assert.equal(t.context.location.href, taskCenter);
+    assert.match(t.formatDiagnosticLogs(), /processed-not-confirmed/);
+});
+
+test('legacy raw selection for a standalone item works only when it is unambiguous', async () => {
+    const course = { taskType: 2, taskId: '61', taskName: 'course' };
+    const a = typedTasks([course]); await a.loadTaskCatalog(true);
+    a.saveTaskSelection({mode:'ids',ids:['61']});
+    assert.equal(a.isTaskKeySelected('courseplay_61'), true);
+    const b = typedTasks([course, { ...course, taskType: 1 }]); await b.loadTaskCatalog(true);
+    b.saveTaskSelection({mode:'ids',ids:['61']});
+    assert.equal(b.isTaskKeySelected('courseplay_61'), false);
+});
+
+test('no generated route for unknown or untrusted identifiers, including raw cache from older builds', async () => {
+    for (const key of ['938', 'title:fixture', '../other', '938?token=q']) {
+        const t = setup([], [], { url: taskCenter }); t.fixture.items = [];
+        t.saveTaskCatalog([{key,title:'hidden'}]);
+        await t.mainLoop(); t.advance(8000);
+        assert.equal(t.state.enabled, false);
+        assert.equal(t.context.location.href, taskCenter);
+        assert.match(t.formatDiagnosticLogs(),/unverified-entry/);
+        assert.equal(t.getActiveTabs()[t.TAB_ID], undefined);
+    }
+});
+
+function routeCard(id, href, completed = false, type) {
+    const link = {href};
+    return {innerText:'fixture course\n' + (completed ? '已完成' : '进行中'),offsetParent:{},clicks:0,
+        getAttribute: name => name === 'data-id' ? id : name === 'data-task-type' ? type ?? null : null,
+        querySelector: () => null, querySelectorAll: s => s === 'a[href]' && href ? [link] : [],
+        click() {this.clicks++;} };
+}
+
+test('native standalone link evidence and card completion survive typed catalog refresh', async () => {
+    const t = typedTasks([{taskType:2,taskId:'112',taskName:'fixture course'}]);
+    const card = routeCard('', taskCenter.replace('my/myTask','courseplay/112'), true);
+    assert.equal(t.getPendingTasks([card]).length, 0);
+    assert.equal(t.getTaskCatalog()[0].typeSource, 'card-link');
+    await t.loadTaskCatalog(true);
+    assert.equal(t.getTaskCatalog()[0].key, 'courseplay_112');
+    assert.equal(t.getTaskCatalog()[0].completed, true);
+    assert.equal(t.getPendingTasks().length, 0);
+});
+
+test('mismatched kind, conflicting numeric ID, external host and foreign tenant do not dispatch', async () => {
+    for (const href of [taskCenter.replace('my/myTask','courseplay/118'), taskCenter.replace('my/myTask','training/detail/119'),
+        'https://foreign.test/acme/home/training/detail/118', 'https://example.test/else/home/training/detail/118']) {
+        const t = typedTasks([{taskType:1,taskId:'118',taskName:'fixture course'}]);
+        const card = routeCard('118',href); t.fixture.items = [card];
+        await t.mainLoop(); t.advance(3000);
+        assert.equal(t.context.location.href, taskCenter);
+        assert.equal(card.clicks, 0);
+        assert.equal(t.state.enabled, false);
+        assert.match(t.formatDiagnosticLogs(), /type-conflict/);
+    }
+});
+
+test('an ambiguous native card never reopens an already processed independent course', async () => {
+    const t = setup([], [], {url: taskCenter.replace('my/myTask','courseplay/243')});
+    assert.equal(t.saveCourseOutcome('exam'), true);
+    t.context.location.href = taskCenter;
+    const card = routeCard('243'); t.fixture.items = [card];
+    await t.mainLoop(); t.advance(3000);
+    assert.equal(card.clicks, 0);
+    assert.equal(t.state.enabled, false);
+    assert.match(t.formatDiagnosticLogs(), /ambiguous-processed-course/);
+    assert.equal(t.getTaskCatalog()[0].completed, false);
+});
+
+test('actual denied path stops and releases resources once; a URL query mentioning denial does not', async () => {
+    const t = typedTasks([{taskType:2,taskId:'41',taskName:'fixture course'}], taskCenter+'?next=/home/noauthpage');
+    await t.mainLoop(); assert.equal(t.state.enabled,true);
+    const url = taskCenter.replace('my/myTask','noauthpage')+'?secret=not-in-diagnostics';
+    t.context.location.href = url;
+    await t.mainLoop(); t.advance(40000); await t.mainLoop();
+    assert.equal(t.context.location.href, url);
+    assert.equal(t.state.enabled, false);
+    assert.equal(t.getActiveTabs()[t.TAB_ID], undefined);
+    assert.equal(t.timers.size, 0);
+    assert.equal(t.getCourseOutcomes().length, 0);
+    const logged = JSON.parse(t.getStorageItem(t.STORAGE_KEYS.diagnostics)).filter(e => e.message.includes('action=denied'));
+    assert.equal(logged.length, 1);
+    assert.doesNotMatch(JSON.stringify(logged), /fixture course|secret|not-in-diagnostics/);
 });

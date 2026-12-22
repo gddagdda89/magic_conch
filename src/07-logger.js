@@ -26,9 +26,19 @@
             if (typeof value === 'string') return value;
             try { return JSON.stringify(value) ?? String(value); } catch (_) { return String(value); }
         }).join(' ').slice(0, 1200);
-        diagnosticLogs.push({ time: Date.now(), level, tab: TAB_ID, message, platform: PLATFORM_NAME,
+        appendDiagnostic({ time: Date.now(), level, tab: TAB_ID, message, platform: PLATFORM_NAME,
             task: state.currentTask, course: state.currentCourse, sub: state.currentSubVideo,
             syncRetry: state.syncRetryCount, route: location.href.split(/[?#]/)[0].replace(/^https?:\/\/[^/]+/, '') });
+    }
+
+    function routeDiagnostic(level, action, type, source, reason, status) {
+        const kind = type === 1 ? 'map' : type === 2 ? 'course' : 'unknown';
+        appendDiagnostic({ time: Date.now(), tab: TAB_ID, level, platform: '-', route: action === 'denied' ? 'denied' : 'task-list',
+            message: `任务导航 action=${action} type=${kind} source=${source} reason=${reason} state=${status}` });
+    }
+
+    function appendDiagnostic(entry) {
+        diagnosticLogs.push(entry);
         diagnosticLogs = diagnosticLogs.slice(-DIAGNOSTIC_LIMIT);
         if (!IS_JNFTC) setStorageItem(STORAGE_KEYS.diagnostics, JSON.stringify(diagnosticLogs));
         renderDiagnosticLogs();
@@ -244,14 +254,14 @@
         activeTimers.clear();
     }
 
-    function pauseAutomation(message) {
+    function pauseAutomation(message, diagnosticRecorded = false) {
         chapterCatalogRuntime = null;
         chapterCatalogWaitPending = false;
         chapterCatalogWaitGeneration++;
         learningRecordPending = false;
         pageWaitGeneration++;
         pageWaitActive = false;
-        diagnosticConsole.warn('自动学习暂停：', message);
+        if (!diagnosticRecorded) diagnosticConsole.warn('自动学习暂停：', message);
         completionReplayGeneration++;
         completionReplayMemory = null;
         removeStorageItem(STORAGE_KEYS.completionReplay);

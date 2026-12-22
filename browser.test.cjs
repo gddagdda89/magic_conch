@@ -22,7 +22,31 @@ async function run() {
     const submittedTimes = [];
     const submittedRatings = [];
     const ratingScoreLists = [];
+    const navigationRequests = [];
+    const installable = fs.readFileSync(path.join(__dirname, 'pc.user.js'), 'utf8');
     const server = http.createServer((_req, res) => {
+        if (_req.url.startsWith('/navigation-fixture/')) {
+            const { pathname, searchParams } = new URL(_req.url, 'http://fixture');
+            if (pathname.endsWith('/pc.user.js')) {
+                res.setHeader('Content-Type', 'application/javascript'); res.end(installable); return;
+            }
+            navigationRequests.push(pathname);
+            if (pathname.endsWith('/training/detail/542')) {
+                res.writeHead(302, {Location:'/navigation-fixture/home/noauthpage'}); res.end(); return;
+            }
+            const start = pathname.endsWith('/my/myTask');
+            const courseOnly = searchParams.get('case') === 'course';
+            const records = [{ taskId:'531', taskType:2, taskName:'fixture course' },
+                ...(courseOnly ? [] : [{ taskId:'542', taskType:1, taskName:'fixture map' }])];
+            // 使用真实单文件、真实页面重载和当地 HTTP 响应；不请求平台。
+            const setup = (start ? `localStorage.clear();sessionStorage.clear();
+                localStorage.setItem('_kme_h_courses',JSON.stringify(${courseOnly ? '[]' : "['courseplay_531::section']"}));` : '') +
+                `localStorage.setItem('_kme_last_update_check',String(Date.now()));
+                window.webpackChunkwmy_pc={push(c){c[2](id=>id===90025?{Z:{post:async()=>({code:'1000',data:{total:${records.length},records:${JSON.stringify(records)}}})}}:{kT:'/api'});}};`;
+            res.setHeader('Content-Type', 'text/html; charset=utf-8');
+            res.end('<!doctype html><html><body><main>fixture</main><script>' + setup +
+                '</script><script src="/navigation-fixture/pc.user.js"></script></body></html>'); return;
+        }
         if (_req.url.startsWith('/WebTraining14/Web/MyClass/SetTime.ashx')) {
             submittedTimes.push(new URL(_req.url, 'http://fixture').searchParams.get('pTime'));
             res.setHeader('Content-Type', 'application/javascript'); res.end(''); return;
@@ -108,7 +132,7 @@ async function run() {
         };
         for (let tries = 0; tries < 50 && !await evaluate("!!document.getElementById('fixture')"); tries++) await delay(100);
         await evaluate(`document.getElementById('fixture').innerHTML = '<div class="group cursor-pointer" data-tp-id="11">地图一<br>学习地图 进行中</div><div class="group cursor-pointer" data-tp-id="12">地图二<br>学习地图 进行中</div>';document.querySelectorAll('[data-tp-id]').forEach(el=>{el.dataset.clicks='0';el.addEventListener('click',()=>{el.dataset.clicks=String(Number(el.dataset.clicks)+1);});});`);
-        let source = fs.readFileSync(path.join(__dirname, 'pc.js'), 'utf8');
+        let source = fs.readFileSync(path.join(__dirname, 'pc.user.js'), 'utf8');
         source = source.replace('    setInterval(mainLoop, CONFIG.checkInterval);', '').replace('    setTimeout(mainLoop, 1000);', '');
         source = source.replace('const workerTimer = createWorkerInterval(mainLoop, CONFIG.checkInterval);', "const workerTimer = {type:'test'};");
         source = source.replace(/\}\)\(\);\s*$/, 'CONFIG.enableJitter=false;CONFIG.debugPlayback=true;window.testApi={state,mainLoop,pauseAutomation,getTaskSelection,getSubVideoKey,getCurrentCourseId,switchToNextSubVideoOrCourse,handleMyTaskPage,saveTaskSelection,setConcurrencySetting,observeVideoPlayback,handleVideoPlayback,formatDiagnosticLogs,hasPlaybackCompletion,isItemCompleted,getCourseOutcomes};})();');
@@ -320,6 +344,29 @@ async function run() {
         for (let tries = 0; tries < 50 && !await evaluate("document.body?.tagName==='FRAMESET'&&frames.length===2&&frames[1].document.URL.endsWith('/exam-answers')&&frames[1].document.body?.tagName==='BODY'"); tries++) await delay(100);
         await evaluate(jnSource + ';testApi.mainLoop()');
         assert.equal(await evaluate("!!frames[1].document.getElementById('_kme_tool_host')?.shadowRoot.getElementById('jinpei-hud')"), true);
+        // 真正的安装文件，不暴露测试 API；通过 HUD 的开始按钮启动。
+        const routeRoot = 'http://127.0.0.1:' + server.address().port + '/navigation-fixture/home/';
+        for (const [scenario, terminal] of [['course','courseplay/531'], ['denied','noauthpage']]) {
+            const first = navigationRequests.length;
+            await call('Page.navigate', {url: routeRoot + 'my/myTask?case=' + scenario});
+            const ready = "location.pathname.endsWith('/my/myTask') && !!document.getElementById('_kme_tool_host')?.shadowRoot.getElementById('jinpei-toggle-btn')";
+            for (let i = 0; i < 80 && !await evaluate(ready); i++) await delay(100);
+            assert.equal(await evaluate(ready), true);
+            await evaluate("document.getElementById('_kme_tool_host').shadowRoot.getElementById('jinpei-toggle-btn').click()");
+            for (let i = 0; i < 100 && !await evaluate('location.href === '+JSON.stringify(routeRoot+terminal)); i++) await delay(100);
+            assert.equal(await evaluate('location.href'), routeRoot+terminal);
+            if (scenario === 'denied') {
+                const paused = "JSON.parse(sessionStorage.getItem('_kme_diagnostics') || '[]').some(e=>e.message.includes('action=denied'))";
+                for (let i = 0; i < 50 && !await evaluate(paused); i++) await delay(100);
+                assert.equal(await evaluate(paused), true);
+                assert.equal(await evaluate("sessionStorage.getItem('_kme_running_state')"), null);
+                await evaluate("document.getElementById('_kme_tool_host').shadowRoot.getElementById('jinpei-toggle-btn').click()");
+                assert.equal(await evaluate("sessionStorage.getItem('_kme_running_state')"), null);
+                assert.deepEqual(navigationRequests.slice(first), ['/navigation-fixture/home/my/myTask',
+                    '/navigation-fixture/home/training/detail/542','/navigation-fixture/home/noauthpage']);
+            }
+        }
+        console.log('Installed userscript passed: independent course, legacy processed scope, correct map route and fail-closed denial.');
         console.log('Chrome passed: native ended reset and automatic next-section, strict completion markers, delayed chapter loading, task selector, single clicks, and cross-map scheduling with native Web Locks.');
         console.log('JNFTC Chrome passed: platform HUD, manual login wait, task pagination and selection, sequential controls, and native ended reset handling.');
         console.log('JNFTC actions passed: native 60*N-1 timer/report and pause cancellation, frame-based exam selection and single submission, incomplete-answer pause, and frameset HUD mounting.');
