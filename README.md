@@ -13,3 +13,7 @@ Features include continuous course playback, automatic muting, and 1–6 concurr
 Jiangnan: sign in manually, then click Start. The script sets the timer one second before a whole minute and waits for the platform's native report. Tasks run sequentially with supported exam answering/submission and automatic 5-star evaluations. Missing answers or unsupported questions pause the script. Platform completion is verified before continuing.
 
 Changing Yizhi accounts clears previous learning caches and stops stale windows. Panel preferences remain unchanged.
+
+Task navigation keeps independent courses separate from learning maps, even when their numeric identifiers match.
+Only the platform's task card can confirm task completion. A locally processed independent course is not reopened automatically; check its status in the task center.
+Ambiguous routes or an access-denied page stop navigation. Route diagnostics show the evidence and reason without including the task ID, URL parameters, or card contents.

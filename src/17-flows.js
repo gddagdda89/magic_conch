@@ -52,7 +52,7 @@
                 await navigator.locks.request('_kme_task_scheduler', () => {
                     if (!state.enabled || location.href !== url || generation !== claimGeneration) return;
                     const task = pickNextTask(getPendingTasks(cards));
-                    if (task) enterAssignedTask(task, cards.find(card => taskSelectionKey(card) === task.key));
+                    if (task) enterAssignedTask(task, cardForTask(task, cards));
                     else {
                         registerTabHeartbeat('', '等待其他任务空闲', '');
                         updateHUD('已选任务暂时没有空闲课程，等待其他窗口推进...');
@@ -60,6 +60,10 @@
                 });
             } else {
                 const outcomes = getCourseOutcomes();
+                const standalone = processedStandaloneScopes();
+                if (getTaskCatalog().some(task => task.taskType === 2 && !task.completed && isTaskKeySelected(task.key) && standalone.has(task.key))) {
+                    routeDiagnostic('INFO', 'skip-reentry', 2, 'course-outcome', 'no-task-completion-marker', 'processed-not-confirmed');
+                }
                 const skipped = outcomes.filter(value => value.status === 'skipped').length;
                 const exams = outcomes.filter(value => value.status === 'exam').length;
                 pauseAutomation(skipped || exams
@@ -123,7 +127,7 @@
         if (pageWaitActive || learningRecordPending || chapterCatalogWaitPending) return;
         const selection = getTaskSelection();
         const mapId = getCurrentMapId();
-        if (selection?.mode === 'ids' && mapId && !selection.ids.includes(mapId) && !selection.ids.includes('title:' + state.currentTask)) {
+        if (selection?.mode === 'ids' && mapId && !isTaskKeySelected(mapId) && !selection.ids.includes('title:' + state.currentTask)) {
             pauseAutomation('当前学习地图未勾选，已暂停。请在 HUD 中修改选择。');
             return;
         }

@@ -1,8 +1,19 @@
     // ==========================================
     // 5. 主循环调度器
     // ==========================================
+    function isDeniedTaskRoute() {
+        return !IS_JNFTC && /(?:^|\/)noauthpage\/?$/i.test(new URL(location.href).pathname);
+    }
     function mainLoop() {
         if (!syncAccountContext()) return;
+        if (isDeniedTaskRoute()) {
+            createHUD();
+            if (state.enabled) {
+                routeDiagnostic('WARN', 'denied', 0, 'platform-route', 'access-denied', 'paused');
+                pauseAutomation('平台提示无权访问，已停止且不会自动重试。请从任务中心手动核对当前账号的权限。', true);
+            }
+            return;
+        }
         syncRetryEpoch();
         sampleBackgroundHealth();
         if (typeof handleMinimizationChange === 'function' && !getNativeHidden() && state.minimizedAt) {
@@ -61,4 +72,4 @@
     setTimeout(mainLoop, 1000);
     checkScriptUpdate().catch(() => {});
 
-    recordDiagnostic('INFO', '脚本初始化 v1.8.10，运行状态：' + (state.enabled ? '已启动' : '待启动') + ' (防休眠: ' + (workerTimer.type === 'worker' ? 'Web Worker 独立线程 + Web Audio 静音保活' : '主线程计时器') + ')' + (accountResetOnStartup ? '；已清理上次账号的学习状态' : ''));
+    recordDiagnostic('INFO', '脚本初始化 v1.8.11，运行状态：' + (state.enabled ? '已启动' : '待启动') + ' (防休眠: ' + (workerTimer.type === 'worker' ? 'Web Worker 独立线程 + Web Audio 静音保活' : '主线程计时器') + ')' + (accountResetOnStartup ? '；已清理上次账号的学习状态' : ''));

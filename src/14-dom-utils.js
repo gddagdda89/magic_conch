@@ -233,19 +233,42 @@
         return '';
     }
 
-    // 从任务卡片提取 Task ID
-    function getTaskIdFromCard(card) {
-        if (!card) return "";
-        const platformId = getPlatformEntityId(card, 'task');
-        if (platformId) return platformId;
-        const id = (typeof card.getAttribute === 'function' ? (card.getAttribute('data-id') || card.getAttribute('id')) : null) || (card.dataset && card.dataset.id);
-        if (id) return id;
-        const link = typeof card.querySelector === 'function' ? card.querySelector('a[href*="/training/"]') : null;
-        if (link) {
-            const m = link.href.match(/\/training\/(?:detail|study)\/(\d+)/);
-            if (m) return m[1];
+    function taskTypeOf(value) {
+        return value === 1 || value === '1' ? 1 : value === 2 || value === '2' ? 2 : 0;
+    }
+
+    function taskRouteKey(id, type) {
+        return type === 2 ? 'courseplay_' + id : id;
+    }
+
+    function taskIdOf(task) {
+        return taskTypeOf(task.taskType) === 2 ? String(task.key).replace(/^courseplay_/, '') : String(task.key);
+    }
+
+    // 仅采信当前站点、同一租户下完整的入口路径；标题和通用 ID 不能证明任务类型。
+    function readTaskCard(card) {
+        if (!card) return { id: '', type: 0, source: 'unknown' };
+        const declared = card.getAttribute?.('data-task-type');
+        const type = taskTypeOf(declared);
+        const id = String(getPlatformEntityId(card, 'task') || card.dataset?.id || card.getAttribute?.('id') || '');
+        const links = [...(card.matches?.('a[href]') ? [card] : []), ...Array.from(card.querySelectorAll?.('a[href]') || [])];
+        let route;
+        let conflict = declared !== null && declared !== undefined && !type;
+        for (const link of links) {
+            try {
+                const here = new URL(location.href), url = new URL(link.href, here);
+                if (url.origin !== here.origin) { conflict = true; continue; }
+                const parts = url.pathname.match(/^(.*\/home\/)(training\/(?:detail|study)|courseplay)\/(\d+)\/?$/);
+                if (!parts) continue;
+                const item = { type: parts[2] === 'courseplay' ? 2 : 1, id: parts[3] };
+                if (!here.pathname.startsWith(parts[1]) ||
+                    (id && id !== item.id) || (type && type !== item.type) ||
+                    (route && (route.id !== item.id || route.type !== item.type))) conflict = true;
+                route = item;
+            } catch (_) { /* 不能证明类型 */ }
         }
-        return "";
+        return { id: id || route?.id || '', type: type || route?.type || 0, conflict, opaque: !links.length,
+            source: conflict ? 'conflict' : type ? 'card-type' : route ? 'card-link' : 'unknown' };
     }
 
     // 从课程条目提取唯一标识（优先 ID，兜底标题）
